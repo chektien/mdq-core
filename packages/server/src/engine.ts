@@ -196,12 +196,12 @@ export const timingFor = (session: Session, quiz: Quiz, index = session.currentQ
  * position. Shared by the live payload and the instructor's restore.
  */
 export const questionPosition = (quiz: Quiz, questionIndex: number): { questionNumber?: number; questionTotal?: number } => {
-  const q = quiz.questions[questionIndex];
-  if (!q || isSlideType(getQuestionType(q))) return {};
+  const q = quiz.questions[questionIndex], place = itemPosition(quiz, questionIndex);
+  if (!q || place < 0 || isSlideType(getQuestionType(q))) return {};
   const shown = quiz.itemOrder === undefined ? quiz.questions : itemOrder(quiz).map((index) => quiz.questions[index]);
   return {
-    questionNumber: shown.slice(0, itemPosition(quiz, questionIndex) + 1).filter((item) => !isSlideType(getQuestionType(item))).length,
-    questionTotal: quiz.questions.filter((item) => !isSlideType(getQuestionType(item))).length,
+    questionNumber: shown.slice(0, place + 1).filter((item) => !isSlideType(getQuestionType(item))).length,
+    questionTotal: shown.filter((item) => !isSlideType(getQuestionType(item))).length,
   };
 };
 const liveResultsEnabled = (session: Session, quiz: Quiz, index: number): boolean =>
@@ -372,7 +372,7 @@ export function endSessionAdvisory(session: Session, quiz: Quiz): import("@mdq/s
   return {
     unfinishedParticipantCount: [...session.participants.values()].filter(seat => !seat.released && available.some(index => !answeredBySeat.get(seat.studentId)?.has(index))).length,
     // Legacy scoring intentionally retains its whole-deck scope, so do not promise exclusion.
-    unshownQuestionCount: session.policy ? quiz.questions.filter((question, index) => !isSlideType(getQuestionType(question)) && !released.has(index)).length : 0,
+    unshownQuestionCount: session.policy ? itemOrder(quiz).filter((index) => !isSlideType(getQuestionType(quiz.questions[index])) && !released.has(index)).length : 0,
   };
 }
 

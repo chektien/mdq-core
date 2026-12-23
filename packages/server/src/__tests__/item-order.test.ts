@@ -1,5 +1,5 @@
-import { isItemOrder, itemBeside, itemOrder, itemPosition, Question, Quiz, Session, SessionState, SocketEvents } from "@mdq/shared";
-import { apply, Command, EngineCommandError, ownAnswers, participantResultsPayload, participantStudyPayload, publicQuestionPayload, questionPosition } from "../engine";
+import { isItemOrder, itemBeside, itemCount, itemOrder, itemPosition, Question, Quiz, Session, SessionState, SocketEvents } from "@mdq/shared";
+import { apply, Command, endSessionAdvisory, EngineCommandError, ownAnswers, participantResultsPayload, participantStudyPayload, publicQuestionPayload, questionPosition } from "../engine";
 import { releasedQuestionIndexes } from "../policy";
 import { buildResultsCsv } from "../results-csv";
 import { deserializeSession, serializeSession, StateTransitionError } from "../session";
@@ -37,7 +37,18 @@ describe("item order helpers", () => {
     const quiz = quizOf([0, 1, 2], [2, 0, 1]);
     expect([itemBeside(quiz, 0, -1), itemBeside(quiz, 0, 1), itemBeside(quiz, 1, 1), itemPosition(quiz, 2)]).toEqual([2, 1, undefined, 0]);
   });
-  it.each([[[0, 1]], [[0, 1, 1]], [[0, 1, 3]], [[0, 1, -1]], [[0, 1, 1.5]], [[0, 1, 2, 3]], ["012"], [null], [Object.assign([0], { 2: 2 })]])("refuses the damaged order %j instead of guessing one", (order) => {
+  it("leaves out an item that was removed before anyone saw it", () => {
+    const quiz = quizOf([1, 4, 6, 0], [3, 0, 2]);
+    expect([itemCount(quiz), itemCount(quizOf([1, 4]))]).toEqual([3, 2]);
+    expect([0, 1, 2, 3, 4].map((index) => itemPosition(quiz, index))).toEqual([1, -1, 2, 0, -1]);
+    expect([itemBeside(quiz, 0, 1), itemBeside(quiz, 2, 1), itemBeside(quiz, 1, 1), itemBeside(quiz, 1, -1)]).toEqual([2, undefined, undefined, undefined]);
+    expect([questionPosition(quiz, 2), questionPosition(quiz, 1)]).toEqual([{ questionNumber: 2, questionTotal: 2 }, {}]);
+    const session = { ...sessionOf("self-paced"), deckSnapshot: quiz, state: "QUESTION_OPEN", currentQuestionIndex: 0, releasedQuestionIndexes: new Set([3, 0]) } as Session;
+    expect(endSessionAdvisory(session, quiz).unshownQuestionCount).toBe(1);
+    // The same order means something else for a deck of another size.
+    expect(() => itemPosition({ ...quiz, questions: quiz.questions.slice(0, 3) }, 0)).toThrow("Invalid item order.");
+  });
+  it.each([[[]], [[0, 1, 1]], [[0, 1, 3]], [[0, 1, -1]], [[0, 1, 1.5]], [[0, 1, 2, 3]], ["012"], [null], [Object.assign([0], { 2: 2 })]])("refuses the damaged order %j instead of guessing one", (order) => {
     expect(isItemOrder(order, 3)).toBe(false);
     expect(() => itemOrder({ ...quizOf([0, 1, 2]), itemOrder: order as number[] })).toThrow("Invalid item order.");
   });
@@ -76,14 +87,15 @@ describe("a stored order behaves like the same items in that order", () => {
     const visited = new Set<SessionState>();
     let answered = 0, back = 0;
     for (let seed = 1; seed <= 250; seed++) {
-      const next = random(seed), names = shuffled(KINDS.length, next), order = shuffled(KINDS.length, next);
+      // Some slots hold an item that was removed before anyone saw it. The order leaves those out.
+      const next = random(seed), names = [...shuffled(KINDS.length, next), ...[4, 2, 0].slice(Math.floor(next() * 4))], order = shuffled(names.length, next).slice(0, KINDS.length);
       const slots = quizOf(names, order), straight = quizOf(order.map((slot) => names[slot]), order.map((_, index) => index));
-      const place = (slot: number) => order.indexOf(slot);
+      const place = (slot: number) => { const at = order.indexOf(slot); if (at < 0) throw new Error(`slot ${slot} is not shown`); return at; };
       let a = sessionOf(pacing), b = sessionOf(pacing), now = 1000;
       for (let step = 0; step < 60; step++) {
         now += Math.floor(next() * 9000);
         // Mostly the item on screen, sometimes any other.
-        const slot = next() < 0.7 && a.currentQuestionIndex >= 0 ? a.currentQuestionIndex : Math.floor(next() * names.length), who = ["ann", "bob", "cat"][Math.floor(next() * 3)], pick = next();
+        const slot = next() < 0.7 && a.currentQuestionIndex >= 0 ? a.currentQuestionIndex : order[Math.floor(next() * order.length)], who = ["ann", "bob", "cat"][Math.floor(next() * 3)], pick = next();
         const at = (index: number): Command => {
           const kind = KINDS[names[slot]];
           if (pick < 0.35) return { type: "answerSubmit", studentId: who, sessionToken: "token", payload: { questionIndex: index, attempt: a.questionAttempts?.[String(slot)] ?? 1, ...(kind === "open" ? { responseText: `From ${who}` } : { selectedOptions: [pick < 0.2 ? "A" : "B"] }) } };
@@ -98,19 +110,20 @@ describe("a stored order behaves like the same items in that order", () => {
         const where = `seed ${seed}, step ${step}, ${command.type}`;
         expect({ where, error: left.error, deadline: left.nextDeadline, session: renamed(left.session, place), messages: renamed(left.messages, place) })
           .toEqual({ where, error: right.error, deadline: right.nextDeadline, session: renamed(right.session, plain), messages: renamed(right.messages, plain) });
-        a = left.session; b = right.session; visited.add(a.state); answered = Math.max(answered, a.submissions.length);
+        a = left.session; b = right.session; visited.add(a.state);
         if (a.deckSnapshot) expect([a.deckSnapshot, b.deckSnapshot]).toEqual([slots, straight]);
         if (command.type === "previous" && !left.error) back++;
         const study = participantStudyPayload(a, slots, "ann", now), plainStudy = participantStudyPayload(b, straight, "ann", now);
         expect(study.items.map((entry) => place(entry.questionIndex))).toEqual(plainStudy.items.map((entry) => entry.questionIndex));
       }
+      answered += a.submissions.length;
       const end = { type: "end", role: "control" } as unknown as Command;
       if (a.state === "LOBBY") continue;
       a = run(a, slots, end, now).session; b = run(b, straight, end, now).session;
       expect(buildResultsCsv(a, slots, { now })).toBe(buildResultsCsv(b, straight, { now }));
       expect(renamed(participantResultsPayload(a, slots, "ann", now), place)).toEqual(renamed(participantResultsPayload(b, straight, "ann", now), plain));
     }
-    expect(answered).toBeGreaterThan(3);
+    expect(answered).toBeGreaterThan(200);
     expect(back).toBeGreaterThan(100);
     expect([...visited]).toEqual(expect.arrayContaining(pacing === "self-paced" ? ["LOBBY", "QUESTION_OPEN"] : ["LOBBY", "QUESTION_OPEN", "QUESTION_CLOSED", "REVEAL", "LEADERBOARD"]));
   });
@@ -314,7 +327,7 @@ describe("a stored order that cannot be trusted", () => {
   it("is refused when the session is read back", () => {
     const stored = (itemOrderList: unknown) => serializeSession({ ...sessionOf("self-paced"), deckSnapshot: { ...quiz, itemOrder: itemOrderList as number[] } });
     expect(deserializeSession(stored([2, 0, 1])).deckSnapshot!.itemOrder).toEqual([2, 0, 1]);
-    for (const damaged of [[2, 0], [2, 0, 0], [2, 0, null], "201"]) expect(() => deserializeSession(stored(damaged))).toThrow("Invalid item order.");
+    for (const damaged of [[], [2, 0, 0], [2, 0, 3], [2, 0, null], "201"]) expect(() => deserializeSession(stored(damaged))).toThrow("Invalid item order.");
   });
   it("is refused without a policy, whose release rule does not know what was shown", () => {
     const legacy = { ...sessionOf("presenter-paced"), policy: undefined } as Session;

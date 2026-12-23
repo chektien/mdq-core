@@ -12,6 +12,12 @@ describe("presenter place", () => {
     }
   });
 
+  it("follows an order that leaves out a removed item", () => {
+    // Three items are shown. Index 1 was removed, and index 4 is the highest.
+    expect(presenterPlace([4, 0, 2], 3, 4, [])).toEqual({ isFirst: true, isLast: false, previous: null, next: 0, review: [] });
+    expect(presenterPlace([4, 0, 2], 3, 2, [])).toMatchObject({ isLast: true, previous: 0, next: null });
+  });
+
   it("follows a stored order", () => {
     const order = [3, 0, 2, 1];
     expect(presenterPlace(order, 4, -1, [])).toMatchObject({ isFirst: true, isLast: false, previous: null, next: 3 });
@@ -22,7 +28,7 @@ describe("presenter place", () => {
     expect(presenterPlace(order, 4, 1, [0, 1, 3])).toEqual({ isFirst: false, isLast: true, previous: 2, next: null, review: [3, 0, 1] });
   });
 
-  it.each([[[0, 1]], [[0, 1, 1]], [[0, 1, 5]]])("offers no way on with an order %j that does not fit the deck", (order) => {
+  it.each([[[0, 1]], [[0, 1, 1]], [[0, 1, -1]], [[0, 1, 2, 3]]])("offers no way on with an order %j that does not fit the deck", (order) => {
     expect(presenterPlace(order, 3, 1, [0, 1])).toEqual({ isFirst: true, isLast: true, previous: null, next: null, review: [] });
   });
 });
