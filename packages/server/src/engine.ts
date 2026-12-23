@@ -1,6 +1,6 @@
 import { activeSubmission, activeSubmissions, activeSubmissionsBySeat, activeSubmissionsOf, archiveActiveAttempt, currentAttempt, hasAnyAnswers } from "./attempts";
 import { availabilityAlarmMatches, availabilityPayload, nextAvailabilityAlarm, sessionAvailabilityPhase, validateAvailabilityDeadline } from "./availability";
-import { assertOrderedPolicy, defaultSessionPolicy, effectiveRanking, getSessionScoredQuestionCount, isQuestionReleased, isSelfPaced, publicResultsHidden, releasedQuestionIndexes, scoredCorrectAnswersForSession } from "./policy";
+import { assertOrderedPolicy, defaultSessionPolicy, effectiveRanking, isQuestionReleased, isSelfPaced, publicResultsHidden, releasedQuestionIndexes, scoredCorrectAnswersForSession } from "./policy";
 import { isSlideType, itemBeside, itemOrder, itemPosition } from "@mdq/shared";
 import { containsBlockedLanguage, BLOCKED_LANGUAGE_MESSAGE } from "./text-filter";
 import {
