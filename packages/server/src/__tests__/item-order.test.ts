@@ -185,6 +185,22 @@ describe("an item placed behind the current one", () => {
     expect(answer.session.submissions).toEqual([]);
     expect(apply(answer.session, quizOf([0, 1, 6], [0, 1, 2]), { type: "reveal" }, at + 2).session.state).toBe("REVEAL");
   });
+  it("stays closed when it was left closed and then moved behind the current item", () => {
+    const { session } = left(true, [0, 1, 2]), quiz = quizOf([0, 1, 6], [1, 0, 2]);
+    const result = apply({ ...session, deckSnapshot: quiz }, quiz, { type: "previous" }, 5000);
+    expect(result.session).toMatchObject({ currentQuestionIndex: 1, state: "QUESTION_CLOSED", closedByTimer: false });
+    expect(JSON.stringify(result.messages)).not.toContain("Explanation 1");
+  });
+  it.each(["previous", "next"])("shows a revealed item's result on %s, long after its time ran out", (type) => {
+    const { quiz, session } = started();
+    const step = (from: Session, name: string, now: number) => apply(from, quiz, { type: name } as Command, now).session;
+    // Item 6 is opened, closed and revealed between items 1 and 4, then item 1 is shown again.
+    let at = step(session, "previous", 5000);
+    for (const name of ["close", "reveal"]) at = step(at, name, 6000);
+    at = step(at, "previous", 7000);
+    if (type === "previous") at = step(step(at, "next", 8000), "next", 9000);
+    expect(step(at, type, 900000)).toMatchObject({ currentQuestionIndex: 2, state: "REVEAL" });
+  });
   it("is still open on return when nothing closed it, with its first timing", () => {
     expect(left(false, [0, 1, 2]).step("next", 21999)).toMatchObject({ nextDeadline: 22000, session: { state: "QUESTION_OPEN", questionStartedAt: 2000 } });
   });
