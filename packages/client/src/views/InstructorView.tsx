@@ -1023,10 +1023,15 @@ function LiveView({
     setRevealCache((prev) => ({ ...restoredRevealCache, ...prev }));
   }, [restoredRevealCache]);
 
+  const attemptsShown = useRef<Record<number, number>>({});
   useEffect(() => {
     if (!q) return;
     setQuestionCache((prev) => ({ ...prev, [q.questionIndex]: q }));
-  }, [q]);
+    // In an ordered session only revealed questions count on the leaderboard, and one asked again is not revealed yet.
+    const { questionIndex, attempt = 1 } = q, before = attemptsShown.current[questionIndex] ?? attempt;
+    attemptsShown.current[questionIndex] = attempt;
+    if (itemOrder !== undefined && attempt > before) setRevealCache(({ [questionIndex]: _asked, ...rest }) => rest);
+  }, [q, itemOrder]);
 
   useEffect(() => {
     if (!rev) return;

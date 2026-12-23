@@ -529,7 +529,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     session.revealedQuestionIndexes ??= new Set<number>();
     session.revealedQuestionIndexes.add(session.currentQuestionIndex);
   };
-  const preserveOpening = () => {
+  const preserveOpening = (stillClosed = false) => {
     const q = questionAt(session, quiz);
     if (!q) throw new EngineCommandError("Question not found.");
     session.questionTiming ??= {};
@@ -539,6 +539,8 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       restarts: [],
     };
     if (session.policy) { session.releasedQuestionIndexes ??= new Set<number>(); session.releasedQuestionIndexes.add(session.currentQuestionIndex); }
+    // Answers open again, so an earlier close no longer holds.
+    if (!stillClosed) delete timing.closed;
     session.questionStartedAt = timing.startedAt;
     session.questionDeadlineAt = timing.deadlineAt;
     session.closedByTimer = false;
@@ -558,7 +560,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     const index = session.currentQuestionIndex, timing = session.questionTiming?.[String(index)];
     if (!ordered || !timing || isSlideType(getQuestionType(questionAt(session, quiz))) || session.revealedQuestionIndexes?.has(index)
       || !(timing.closed || (timing.deadlineAt !== null && now >= timing.deadlineAt))) return false;
-    preserveOpening();
+    preserveOpening(true);
     session.state = "QUESTION_CLOSED";
     session.closedByTimer = timing.closed !== "presenter";
     openContext(); emitClosed(); emitCount();
@@ -793,6 +795,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (isSelfPaced(session)) { emitLeaderboard(); break; }
       // An ordered session reveals an answer only through Reveal.
       if (session.state === "QUESTION_CLOSED" && !ordered) transition(session, "REVEAL");
+      if (ordered && session.state === "REVEAL" && !boardAnswers(session, quiz).size) throw new EngineCommandError("Reveal a scored question before showing the leaderboard.");
       transition(session, "LEADERBOARD");
       review();
       emitLeaderboard(); state(false);

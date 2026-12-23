@@ -207,6 +207,25 @@ describe("an item placed behind the current one", () => {
       expect(apply(session, before, { type: "next" }, 5000, { rememberClosed }).session.state).toBe("QUESTION_OPEN");
     }
   });
+  it("is open after a first order when the presenter had opened it again", () => {
+    const before = quizOf([0, 1, 6]), after = quizOf([0, 1, 6, 4], [0, 1, 3, 2]), options = { rememberClosed: true };
+    let session = sessionOf("presenter-paced");
+    for (const [type, at] of [["start", 1000], ["next", 2000], ["close", 3000], ["previous", 4000], ["next", 5000]] as const) session = apply(session, before, { type } as Command, at, options).session;
+    expect(session).toMatchObject({ state: "QUESTION_OPEN" });
+    expect(session.questionTiming!["1"].closed).toBeUndefined();
+    session = { ...session, deckSnapshot: after };
+    for (const [type, at] of [["previous", 6000], ["next", 7000]] as const) session = apply(session, after, { type }, at, options).session;
+    expect(session).toMatchObject({ currentQuestionIndex: 1, state: "QUESTION_OPEN" });
+  });
+  it("does not show an empty leaderboard when the only scored question is asked again", () => {
+    // A poll, then the only scored question.
+    const quiz = quizOf([2, 1], [0, 1]), run = (from: Session, command: Command, at: number) => apply(from, quiz, command, at).session;
+    let session = sessionOf("presenter-paced");
+    for (const type of ["start", "close", "reveal", "next", "close", "reveal"] as const) session = run(session, { type } as Command, 1000);
+    session = run(run(session, { type: "rerun", role: "control", questionIndex: 1 }, 2000), { type: "previous" }, 3000);
+    expect(session).toMatchObject({ currentQuestionIndex: 0, state: "REVEAL" });
+    expect(() => run(session, { type: "leaderboardShow" }, 4000)).toThrow("Reveal a scored question");
+  });
   it("counts only revealed questions on a leaderboard shown while another is still open", () => {
     const { quiz, session } = started(), run = (from: Session, type: string, at: number) => apply(from, quiz, { type } as Command, at);
     // Item 4 is open and Ann answers it. The presenter goes back twice, to revealed item 1, and shows the board.

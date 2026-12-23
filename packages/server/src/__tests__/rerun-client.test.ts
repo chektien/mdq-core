@@ -72,6 +72,13 @@ describe("a page across a re-run", () => {
     expect(again.study.items.map(item => item.questionIndex)).toEqual([3, 2, 0, 1]);
     expect(again.study.draft?.selectedOptions).toEqual(["B"]);
   });
+  it("takes every place from the refreshed list when the current item's opening has not heard of the move", async () => {
+    const at = (questionIndex: number, itemPosition: number) => ({ ...opening(questionIndex), itemPosition, questionNumber: itemPosition + 1, questionTotal: 3 });
+    await start(studyData([at(0, 0), at(1, 1), at(2, 2)], [], true), at(0, 0));
+    render().study.refresh(); render();
+    const moved = await fetched(studyData([at(1, 0), at(2, 1), at(0, 2)], [], true));
+    expect(moved.study.items.map(item => [item.questionIndex, item.itemPosition, item.questionNumber])).toEqual([[1, 0, 1], [2, 1, 2], [0, 2, 3]]);
+  });
   it("keeps the same opening object when nothing about its place changed", async () => {
     const before = (await start()).sock.currentQuestion;
     expect(receive("question:open", opening()).sock.currentQuestion).toBe(before);
