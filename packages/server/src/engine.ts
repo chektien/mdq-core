@@ -127,6 +127,11 @@ export interface EngineResult {
 export interface EngineOptions {
   /** Returns true to reject text. Omit for the built-in matcher, or use false to disable filtering. */
   openResponseFilter?: ((text: string) => boolean) | false;
+  /**
+   * For a host that may give the running session an item order later: note how a closed question was left when the
+   * presenter goes back before its reveal, so it is still closed once the order exists. Nothing else changes.
+   */
+  rememberClosed?: boolean;
 }
 
 /** Why an answer from a device that has lost its seat is refused. */
@@ -406,12 +411,22 @@ export function participantResultsPayload(session: Session, quiz: Quiz, studentI
 }
 
 /**
+ * What a leaderboard shown during the session may count. In an ordered session the presenter can go back past a
+ * question that is still open, so only revealed ones count until the session ends.
+ */
+const boardAnswers = (session: Session, quiz: Quiz): Map<number, string[]> => {
+  const scored = scoredCorrectAnswersForSession(session, quiz);
+  if ((session.deckSnapshot ?? quiz).itemOrder === undefined || isSelfPaced(session) || session.state === "ENDED" || session.resultScope) return scored;
+  return new Map([...scored].filter(([index]) => session.revealedQuestionIndexes?.has(index)));
+};
+/**
  * The ranked rows for one view. `public` rows name people by label and public
  * key only, so they are safe for phones and the projector.
  */
-export function leaderboardRows(session: Session, quiz: Quiz, view: PayloadView, now = Date.now()): LeaderboardRow[] {
-  if ((view === "public" && publicResultsHidden(session, now)) || (session.policy && !getSessionScoredQuestionCount(session, quiz))) return [];
-  return computeLeaderboard(session, scoredCorrectAnswersForSession(session, quiz), effectiveRanking(session, quiz)).map((entry) => {
+export function leaderboardRows(session: Session, quiz: Quiz, view: PayloadView, now = Date.now(),
+  counted = view === "public" ? boardAnswers(session, quiz) : scoredCorrectAnswersForSession(session, quiz)): LeaderboardRow[] {
+  if ((view === "public" && publicResultsHidden(session, now)) || (session.policy && !counted.size)) return [];
+  return computeLeaderboard(session, counted, effectiveRanking(session, quiz)).map((entry) => {
     const participant = session.participants.get(entry.studentId);
     const row = {
       rank: entry.rank, publicKey: participant?.publicKey ?? "", label: participant?.label ?? "",
@@ -420,10 +435,11 @@ export function leaderboardRows(session: Session, quiz: Quiz, view: PayloadView,
     return view === "control" ? { ...row, studentId: entry.studentId, displayName: entry.displayName } : row;
   });
 }
-const leaderboardPayload = (session: Session, quiz: Quiz, view: PayloadView, now = Date.now()) => ({
-  entries: leaderboardRows(session, quiz, view, now),
-  totalQuestions: getSessionScoredQuestionCount(session, quiz),
-});
+// The presenter and the projector show the same board.
+const leaderboardPayload = (session: Session, quiz: Quiz, view: PayloadView, now = Date.now()) => {
+  const counted = boardAnswers(session, quiz);
+  return { entries: leaderboardRows(session, quiz, view, now, counted), totalQuestions: counted.size };
+};
 const participantsPayload = (session: Session, view: PayloadView): SessionParticipantsPayload => {
   const participants = [...session.participants.values()].filter((p) => p.connected)
     .map((p) => view === "control"
@@ -479,6 +495,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
   };
   const emitReveal = () => {
     if (session.policy && !isQuestionReleased(session, session.currentQuestionIndex)) return;
+    if (ordered && !session.revealedQuestionIndexes?.has(session.currentQuestionIndex)) return;
     if (publicResultsHidden(session, now)) { emit(SocketEvents.RESULTS_REVEAL, revealPayload(session, quiz, "control", now), "control"); return; }
     if (isOpenResponseQuestion(questionAt(session, quiz))) {
       emit(SocketEvents.RESULTS_REVEAL, revealPayload(session, quiz, "control", now), "control");
@@ -487,7 +504,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     } else emit(SocketEvents.RESULTS_REVEAL, revealPayload(session, quiz, "display", now));
   };
   const emitLeaderboard = () => {
-    if (session.policy && !getSessionScoredQuestionCount(session, quiz)) return;
+    if (session.policy && !boardAnswers(session, quiz).size) return;
     emit(SocketEvents.LEADERBOARD_UPDATE, leaderboardPayload(session, quiz, "control", now), "control");
     if (!publicResultsHidden(session, now)) emit(SocketEvents.LEADERBOARD_UPDATE, leaderboardPayload(session, quiz, "public", now), "public");
   };
@@ -530,7 +547,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
   assertOrderedPolicy(session, quiz);
   const ordered = quiz.itemOrder !== undefined && !isSelfPaced(session);
   const leaveClosed = () => {
-    if (!ordered || session.state !== "QUESTION_CLOSED") return;
+    if (!(ordered || options.rememberClosed && !isSelfPaced(session)) || session.state !== "QUESTION_CLOSED") return;
     // A record without a clock still remembers that the question was closed.
     session.questionTiming ??= {};
     const timing = session.questionTiming[String(session.currentQuestionIndex)] ??= { startedAt: now, deadlineAt: null, restarts: [] };
@@ -631,7 +648,8 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (session.state === "QUESTION_OPEN") {
         preserveOpening();
         openContext(); state();
-        if (unrevealed) emitCount();
+        // The page replaces the counts of the item it came from.
+        if (quiz.itemOrder !== undefined && !isSlideType(getQuestionType(questionAt(session, quiz)))) emitCount();
       } else {
         session.questionStartedAt = session.questionTiming?.[String(prev)]?.startedAt;
         session.questionDeadlineAt = session.questionTiming?.[String(prev)]?.deadlineAt;
@@ -1039,7 +1057,7 @@ function snapshotMessages(session: Session, quiz: Quiz, now: number, audience: A
     emit(SocketEvents.QUESTION_OPEN, payload);
     if (view === "control" || !publicResultsHidden(session, now)) emit(SocketEvents.RESULTS_REVEAL, revealPayload(session, quiz, view, now));
     if (staff) emitCount();
-  } else if (session.state === "LEADERBOARD" && (view === "control" || !publicResultsHidden(session, now)) && (!session.policy || getSessionScoredQuestionCount(session, quiz) > 0)) emit(SocketEvents.LEADERBOARD_UPDATE, leaderboardPayload(session, quiz, payloadView, now));
+  } else if (session.state === "LEADERBOARD" && (view === "control" || !publicResultsHidden(session, now)) && (!session.policy || boardAnswers(session, quiz).size > 0)) emit(SocketEvents.LEADERBOARD_UPDATE, leaderboardPayload(session, quiz, payloadView, now));
   // Self-paced voters may be on a different released item from the presenter.
   const indexes = isSelfPaced(session) && view !== "display" ? releasedQuestionIndexes(session, quiz) : [session.currentQuestionIndex];
   for (const index of indexes) {

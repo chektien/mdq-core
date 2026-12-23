@@ -196,6 +196,48 @@ describe("an item placed behind the current one", () => {
     const older = apply({ ...session, questionStartedAt: 2000 } as Session, quiz, { type: "previous" }, 4000).session;
     expect(older.questionTiming!["1"]).toMatchObject({ startedAt: 2000, closed: "presenter" });
   });
+  it("is still closed after a first order, when the host asked to remember it", () => {
+    for (const rememberClosed of [true, false]) {
+      const before = quizOf([0, 1, 6]), after = quizOf([0, 1, 6, 4], [0, 1, 3, 2]);
+      let session = sessionOf("presenter-paced");
+      for (const [type, at] of [["start", 1000], ["next", 2000], ["close", 3000], ["previous", 4000]] as const) session = apply(session, before, { type } as Command, at, { rememberClosed }).session;
+      expect(session.questionTiming!["1"].closed).toBe(rememberClosed ? "presenter" : undefined);
+      expect(apply({ ...session, deckSnapshot: after }, after, { type: "next" }, 5000).session.state).toBe(rememberClosed ? "QUESTION_CLOSED" : "QUESTION_OPEN");
+      // Without an order it behaves as it always has.
+      expect(apply(session, before, { type: "next" }, 5000, { rememberClosed }).session.state).toBe("QUESTION_OPEN");
+    }
+  });
+  it("counts only revealed questions on a leaderboard shown while another is still open", () => {
+    const { quiz, session } = started(), run = (from: Session, type: string, at: number) => apply(from, quiz, { type } as Command, at);
+    // Item 4 is open and Ann answers it. The presenter goes back twice, to revealed item 1, and shows the board.
+    let at = apply(session, quiz, { type: "answerSubmit", studentId: "ann", sessionToken: "token", payload: { questionIndex: 1, selectedOptions: ["A"] } }, 2000).session;
+    expect(at.submissions).toHaveLength(1);
+    at = run(run(at, "previous", 3000).session, "previous", 4000).session;
+    const shown = run(at, "leaderboardShow", 5000), boards = shown.messages.filter((message) => message.event === SocketEvents.LEADERBOARD_UPDATE);
+    expect(boards.map((board) => board.audience)).toEqual(["control", "public"]);
+    const again = (["control", "display"] as const).flatMap((view) => apply(shown.session, quiz, { type: "snapshot", view }, 6000).messages).filter((message) => message.event === SocketEvents.LEADERBOARD_UPDATE);
+    expect(again).toHaveLength(2);
+    for (const board of [...boards, ...again]) {
+      const payload = board.payload as { entries: { correctCount: number }[]; totalQuestions: number };
+      expect([payload.totalQuestions, payload.entries.map((entry) => entry.correctCount)]).toEqual([1, [0, 0]]);
+    }
+    // The final results count everything that was shown.
+    const ended = run(shown.session, "end", 7000).session;
+    expect(participantResultsPayload(ended, quiz, "ann", 8000)).toMatchObject({ summary: { scoredQuestionCount: 3 } });
+  });
+  it("does not send the answer to a closed question when the host repeats its messages", () => {
+    const { quiz, session } = started(), closed = apply(session, quiz, { type: "close" }, 6000).session;
+    const repeated = apply(closed, quiz, { type: "broadcastReveal" }, 7000);
+    expect(repeated.messages.map((message) => message.event)).not.toContain(SocketEvents.RESULTS_REVEAL);
+    expect(JSON.stringify(repeated.messages)).not.toContain("Explanation 4");
+  });
+  it("brings its own counts when a self-paced presenter goes back to it", () => {
+    const before = quizOf([1, 4]), quiz = quizOf([1, 4, 6], [0, 2, 1]);
+    let session = sessionOf("self-paced");
+    for (const type of ["start", "next"]) session = apply(session, before, { type } as Command, 1000).session;
+    const back = apply({ ...session, deckSnapshot: quiz }, quiz, { type: "previous" }, 2000);
+    expect(back.messages.filter((message) => message.event === SocketEvents.ANSWER_COUNT).map((message) => message.payload)).toEqual([expect.objectContaining({ questionIndex: 2, submitted: 0 })]);
+  });
   it("reveals a closed answer only through Reveal", () => {
     const { quiz, session } = started(), closed = apply(session, quiz, { type: "close" }, 6000).session;
     expect(() => apply(closed, quiz, { type: "leaderboardShow" }, 7000)).toThrow(StateTransitionError);

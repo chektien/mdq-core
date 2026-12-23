@@ -787,7 +787,7 @@ export interface QuestionTiming {
   timingFairnessInvalidated?: true;
   /**
    * How this opening was closed, kept when the presenter goes back from a closed
-   * question before revealing it. Written only in a session with a stored item order.
+   * question before revealing it. Written only with a stored item order, or for a host that may add one.
    */
   closed?: "presenter" | "timer";
 }

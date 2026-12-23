@@ -10,9 +10,9 @@ import { deserializeSession, serializeSession } from "../session";
  * state, messages, errors, deadlines, payloads or files. A deliberate change to any of those needs new digests.
  */
 const DIGESTS = {
-  "presenter-paced": "7cfb1bc8f1fb9652dd702ca84d1867157c5c1ef2567d3b8386c931eb31c72a6e",
-  "self-paced": "23d44c7c7db3894d9d191672940b49f4eb00c330cb537ad49df07871aa5ce441",
-  legacy: "1815e799efd92c0f66b92540b69a9fd7c07516d29ba514c270439bd397009373",
+  "presenter-paced": "c491d185f28c0a02d3b32f7921568e7d8185791bc1949437f35876f95d4d0b90",
+  "self-paced": "26c9791a81b36ee576ba330639941d8c509c92f2ad5948eeae2699d72abac74d",
+  legacy: "7077acf40eff676a6231d654a0987220c5ce871313e68ee461d1b4b29d2054b4",
 };
 
 const TYPES = ["slide", "multiple_choice", "poll", "open_response", "multiple_choice"] as const;
@@ -23,17 +23,20 @@ const item = (index: number, kind: number): Question => {
     allowsMultiple: false, explanation: `Why ${index}`, timeLimitSec: kind === 0 || kind === 4 ? null : 20, ...(questionType === "poll" ? { isPoll: true } : {}) };
 };
 const TYPE_LIST = ["start", "next", "next", "next", "previous", "previous", "open", "close", "close", "reveal", "reveal", "leaderboardShow", "leaderboardHide",
-  "timeout", "restartCountdown", "rerun", "liveResults", "answerSubmit", "answerSubmit", "answerSubmit", "join", "disconnect", "snapshot", "broadcastOpen"] as const;
+  "timeout", "restartCountdown", "rerun", "liveResults", "answerSubmit", "answerSubmit", "answerSubmit", "join", "disconnect", "snapshot", "broadcastOpen",
+  "broadcastReveal", "broadcastLeaderboard", "participants", "responseVisibility", "responsesVisibility", "releaseSeat", "joinLock", "configureAvailability", "expireAvailability", "tick"] as const;
 
 const digest = (pacing: keyof typeof DIGESTS): { digest: string; accepted: number } => {
   const hash = createHash("sha256");
   let accepted = 0;
   for (let seed = 1; seed <= 300; seed++) {
-    let at = seed;
+    let at = seed * 7919;
     const next = () => { at = (at * 1664525 + 1013904223) >>> 0; return at / 2 ** 32; }, pick = (count: number) => Math.floor(next() * count);
+    for (let i = 0; i < 4; i++) next();
     const quiz: Quiz = { week: "sample", title: "Sample", sourceFile: "sample.md", questions: Array.from({ length: 2 + pick(6) }, (_, index) => item(index, pick(TYPES.length))) };
     let now = 1000, session = { sessionId: "session", sessionCode: "SAMPLE1", week: "sample", mode: "open", state: "LOBBY", currentQuestionIndex: -1, createdAt: 0,
-      submissions: [], participants: new Map(), ...(pacing === "legacy" ? {} : { policy: { schemaVersion: 2, pacing, ranking: "automatic", effectiveTiming: pacing === "self-paced" ? "untimed" : "authored" } }) } as unknown as Session;
+      submissions: [], participants: new Map(), ...(seed % 3 ? { availability: { schemaVersion: 1, availableUntil: 400000, generation: 1 } } : {}),
+      ...(seed % 4 ? {} : { openResponsesHiddenByDefault: true }), ...(pacing === "legacy" ? {} : { policy: { schemaVersion: 2, pacing, ranking: "automatic", effectiveTiming: pacing === "self-paced" ? "untimed" : "authored" } }) } as unknown as Session;
     const play = (command: Record<string, unknown>) => {
       now += pick(9000);
       try {
@@ -44,6 +47,7 @@ const digest = (pacing: keyof typeof DIGESTS): { digest: string; accepted: numbe
       hash.update(serializeSession(session));
     };
     const join = (name: string) => play({ type: "join", payload: { studentId: name, displayName: name }, socketId: `socket-${name}`, newToken: `token-${name}`, newPublicKey: `key-${name}` });
+    if (pacing !== "legacy" && seed % 5 === 0) play({ type: "configurePolicy", role: "control", pacing, ranking: "correctness" });
     join("ann"); join("bob");
     for (let step = 0; step < 50; step++) {
       const type = TYPE_LIST[pick(TYPE_LIST.length)], name = ["ann", "bob", "cat"][pick(3)];
@@ -53,7 +57,10 @@ const digest = (pacing: keyof typeof DIGESTS): { digest: string; accepted: numbe
         ...(quiz.questions[questionIndex].questionType === "open_response" ? { responseText: `From ${name}` } : { selectedOptions: [next() < 0.5 ? "A" : "B"] }) } });
       else if (type === "disconnect") play({ type, studentId: name, socketId: `socket-${name}` });
       else if (type === "snapshot") play({ type, ...(next() < 0.5 ? { participantId: name, isReconnect: true } : { view: "display" }) });
-      else play({ type, role: "control", questionIndex, visible: next() < 0.5 });
+      else if (type === "releaseSeat") play({ type, role: "control", publicKey: `key-${name}`, newToken: `token-${name}` });
+      else if (type === "configureAvailability") play({ type, role: "control", extendForMs: 60000 + pick(60000) });
+      else if (type === "expireAvailability") play({ type, alarm: { sessionId: "session", generation: 1, availableUntil: 400000, phase: "expire", dueAt: 400000 } });
+      else play({ type, role: "control", questionIndex, visible: next() < 0.5, hidden: next() < 0.5, locked: next() < 0.5, publicKey: `key-${name}`, remainingSec: 5 });
       if (step === 25) session = deserializeSession(serializeSession(session));
       hash.update(JSON.stringify(participantStudyPayload(session, quiz, "ann", now)));
     }
