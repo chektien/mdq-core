@@ -142,7 +142,7 @@ describe("leaderboard button", () => {
     expect(tsx).toContain('reveal.questionType === "multiple_choice" && !reveal.isPoll');
     expect(tsx).toContain("state === \"REVEAL\" && !liveIsSlide && hasRevealedScoredQuestion");
     // In an ordered session a question asked again is no longer revealed, so it offers no leaderboard by itself.
-    expect(tsx).toContain("if (itemOrder !== undefined && attempt > before) setRevealCache(({ [questionIndex]: _asked, ...rest }) => rest);");
+    expect(tsx).toContain("(itemOrder === undefined || (revealAttempts.current[reveal.questionIndex] ?? Infinity) >= (sock.questionAttempts.get(reveal.questionIndex) ?? 1))");
   });
 });
 

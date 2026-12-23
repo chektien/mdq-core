@@ -226,6 +226,25 @@ describe("an item placed behind the current one", () => {
     expect(session).toMatchObject({ currentQuestionIndex: 0, state: "REVEAL" });
     expect(() => run(session, { type: "leaderboardShow" }, 4000)).toThrow("Reveal a scored question");
   });
+  it("goes back to the reveal when a first order leaves the leaderboard on screen with nothing to count", () => {
+    // A poll, then the only scored question, which is asked again. Without an order the board still shows.
+    const before = quizOf([2, 1]), after = quizOf([2, 1, 0], [2, 0, 1]);
+    let session = sessionOf("presenter-paced");
+    for (const type of ["start", "close", "reveal", "next", "close", "reveal"] as const) session = apply(session, before, { type } as Command, 1000).session;
+    session = apply(session, before, { type: "rerun", role: "control", questionIndex: 1 }, 2000).session;
+    for (const type of ["previous", "leaderboardShow"] as const) session = apply(session, before, { type }, 3000).session;
+    expect(session.state).toBe("LEADERBOARD");
+    session = { ...session, deckSnapshot: after };
+    for (const view of ["control", "display"] as const) {
+      const shown = apply(session, after, { type: "snapshot", view, isReconnect: true }, 4000);
+      expect(shown.session.state).toBe("REVEAL");
+      expect(shown.messages.map((message) => message.event)).toEqual(expect.arrayContaining([SocketEvents.QUESTION_OPEN, SocketEvents.RESULTS_REVEAL]));
+    }
+    expect(apply(session, after, { type: "next" }, 5000).session).toMatchObject({ currentQuestionIndex: 1, state: "QUESTION_OPEN" });
+    // A board that still has something to count stays.
+    const counted = { ...session, revealedQuestionIndexes: new Set([0, 1]) };
+    expect(apply(counted, after, { type: "snapshot", view: "display" }, 4000).session.state).toBe("LEADERBOARD");
+  });
   it("counts only revealed questions on a leaderboard shown while another is still open", () => {
     const { quiz, session } = started(), run = (from: Session, type: string, at: number) => apply(from, quiz, { type } as Command, at);
     // Item 4 is open and Ann answers it. The presenter goes back twice, to revealed item 1, and shows the board.
@@ -285,6 +304,12 @@ describe("an item placed behind the current one", () => {
 });
 
 describe("a stored order that cannot be trusted", () => {
+  it("cannot be changed in place once it was read", () => {
+    const order = [2, 0, 1], deck = { ...quizOf([0, 1, 2]), itemOrder: order };
+    expect(itemPosition(deck, 2)).toBe(0);
+    expect(() => order.reverse()).toThrow(TypeError);
+    expect(itemPosition({ ...deck, itemOrder: [1, 0, 2] }, 2)).toBe(2);
+  });
   const quiz = quizOf([0, 1, 2], [2, 0, 1]);
   it("is refused when the session is read back", () => {
     const stored = (itemOrderList: unknown) => serializeSession({ ...sessionOf("self-paced"), deckSnapshot: { ...quiz, itemOrder: itemOrderList as number[] } });

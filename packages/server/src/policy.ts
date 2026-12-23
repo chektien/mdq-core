@@ -18,7 +18,7 @@ export function assertOrderedPolicy(session: Session, quiz: Quiz): void {
 export function releasedQuestionIndexes(session: Session, quiz: Quiz): number[] {
   quiz = session.deckSnapshot ?? quiz;
   assertOrderedPolicy(session, quiz);
-  if (!session.policy) return itemOrder(quiz);
+  if (!session.policy) return [...itemOrder(quiz)];
   const released = new Set(session.resultScope?.releasedQuestionIndexes ?? session.releasedQuestionIndexes ?? []);
   return itemOrder(quiz).filter((i) => released.has(i));
 }

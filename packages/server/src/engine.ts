@@ -482,6 +482,9 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     session.revealedQuestionIndexes ??= new Set<number>();
     session.revealedQuestionIndexes.add(session.currentQuestionIndex);
   }
+  // A leaderboard that was showing when the session got its order may have nothing left that counts, such as when the
+  // only scored question is being asked again. It goes back to the reveal it came from.
+  if (session.state === "LEADERBOARD" && quiz.itemOrder !== undefined && session.policy && !boardAnswers(session, quiz).size) session.state = "REVEAL";
   const messages: EngineMessage[] = [];
   let seatTaken: EngineResult["seatTaken"];
   const emit = (event: string, payload: unknown, audience: Audience = "all") => messages.push(message(event, payload, audience));

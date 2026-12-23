@@ -263,7 +263,7 @@ export default function InstructorView({
   }, []);
   const [totalQuestionsInQuiz, setTotalQuestionsInQuiz] = useState(0);
   const [questionHeadings, setQuestionHeadings] = useState<string[]>([]);
-  const [itemOrder, setItemOrder] = useState<number[] | undefined>(undefined);
+  const [itemOrder, setItemOrder] = useState<readonly number[] | undefined>(undefined);
   const [questionSummaries, setQuestionSummaries] = useState<QuestionSummary[]>([]);
   const [quizLabel, setQuizLabel] = useState("");
   // Whether the deck uses Participant IDs. With `participant-id: false` the name is the ID, so the console has no IDs to show.
@@ -972,7 +972,7 @@ function LiveView({
   accessInfo: AccessInfo | null;
   totalQuestionsInQuiz: number;
   questionHeadings: string[];
-  itemOrder?: number[];
+  itemOrder?: readonly number[];
   questionSummaries: QuestionSummary[];
   quizLabel: string;
   restoredQuestionCache: Record<number, QuestionState>;
@@ -1023,20 +1023,22 @@ function LiveView({
     setRevealCache((prev) => ({ ...restoredRevealCache, ...prev }));
   }, [restoredRevealCache]);
 
-  const attemptsShown = useRef<Record<number, number>>({});
   useEffect(() => {
     if (!q) return;
     setQuestionCache((prev) => ({ ...prev, [q.questionIndex]: q }));
-    // In an ordered session only revealed questions count on the leaderboard, and one asked again is not revealed yet.
-    const { questionIndex, attempt = 1 } = q, before = attemptsShown.current[questionIndex] ?? attempt;
-    attemptsShown.current[questionIndex] = attempt;
-    if (itemOrder !== undefined && attempt > before) setRevealCache(({ [questionIndex]: _asked, ...rest }) => rest);
-  }, [q, itemOrder]);
+  }, [q]);
 
+  // Which attempt each kept reveal belongs to, noted while this page hears the session.
+  const revealAttempts = useRef<Record<number, number>>({});
   useEffect(() => {
     if (!rev) return;
     setRevealCache((prev) => ({ ...prev, [rev.questionIndex]: rev }));
+    delete revealAttempts.current[rev.questionIndex];
   }, [rev]);
+  useEffect(() => {
+    if (!state) return;
+    for (const index of Object.keys(revealCache).map(Number)) revealAttempts.current[index] ??= sock.questionAttempts.get(index) ?? 1;
+  });
 
   const isReviewing = reviewQuestionIndex !== null;
   const liveQuestionIndex = q?.questionIndex ?? rev?.questionIndex ?? -1;
@@ -1098,8 +1100,10 @@ function LiveView({
     !place.isLast;
   const canPrev = !isReviewing && state !== "LOBBY" && state !== "ENDED" && !place.isFirst;
   // A leaderboard ranks scored questions, so it is offered once one has been revealed.
+  // In an ordered session only revealed questions count on it, and one asked again is not revealed yet.
   const hasRevealedScoredQuestion = Object.values(revealCache).some(
-    (reveal) => reveal.questionType === "multiple_choice" && !reveal.isPoll,
+    (reveal) => reveal.questionType === "multiple_choice" && !reveal.isPoll
+      && (itemOrder === undefined || (revealAttempts.current[reveal.questionIndex] ?? Infinity) >= (sock.questionAttempts.get(reveal.questionIndex) ?? 1)),
   );
   const canShowLeaderboard = !selfPaced && state === "REVEAL" && !liveIsSlide && hasRevealedScoredQuestion;
   const isFinalQuestion = place.isLast;

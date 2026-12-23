@@ -664,34 +664,35 @@ export interface Quiz {
    * The order items are shown in, as indexes into `questions`. Absent means the
    * array's own order. An adapter sets it when it adds or moves items in a
    * running session: an item then keeps its index, so answers, timing and
-   * reveals stay with it, and only its position changes. Always complete.
+   * reveals stay with it, and only its position changes. Always complete, and
+   * replaced as a whole: reading an order freezes it.
    */
-  itemOrder?: number[];
+  itemOrder?: readonly number[];
   sourceFile: string;
 }
 
 /** True when `order` names each of `count` items exactly once. */
-export function isItemOrder(order: unknown, count: number): order is number[] {
+export function isItemOrder(order: unknown, count: number): order is readonly number[] {
   return Array.isArray(order) && order.length === count && new Set(order).size === count
     && Array.from(order).every((index) => Number.isInteger(index) && index >= 0 && index < count);
 }
 
 type OrderedDeck = Pick<Quiz, "questions" | "itemOrder">;
-/** The place of every item, by its index. Kept with its order, which is replaced and never changed in place. */
+/** The place of every item, by its index. Kept with its order, which is frozen when it is first read. */
 const itemPlaces = new WeakMap<readonly number[], number[]>();
 
 /**
  * Item indexes in the order they are shown. A present but damaged order throws:
  * guessing one could show an item, or its answer, too early.
  */
-export function itemOrder(quiz: OrderedDeck): number[] {
+export function itemOrder(quiz: OrderedDeck): readonly number[] {
   const order = quiz.itemOrder;
   if (order === undefined) return quiz.questions.map((_, index) => index);
   if (itemPlaces.get(order)?.length === quiz.questions.length) return order;
   if (!isItemOrder(order, quiz.questions.length)) throw new RangeError("Invalid item order.");
   const places: number[] = [];
   order.forEach((index, place) => { places[index] = place; });
-  itemPlaces.set(order, places);
+  itemPlaces.set(Object.freeze(order), places);
   return order;
 }
 
