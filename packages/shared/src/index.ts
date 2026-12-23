@@ -772,6 +772,11 @@ export interface QuestionTiming {
   restarts: { restartedAt: number; previousStartedAt: number; previousDeadlineAt: number | null }[];
   /** Explicit restart invalidates fair time-based comparisons; legacy ranking is unchanged. */
   timingFairnessInvalidated?: true;
+  /**
+   * How this opening was closed, kept when the presenter goes back from a closed
+   * question before revealing it. Written only in a session with a stored item order.
+   */
+  closed?: "presenter" | "timer";
 }
 
 /** An earlier question attempt, retained independently of the active answers. */

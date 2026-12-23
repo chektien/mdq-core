@@ -71,13 +71,32 @@ const renamed = (value: unknown, to: (index: number) => number, key = ""): unkno
 };
 const plain = (index: number) => index;
 
+describe("a session without a stored order", () => {
+  it("behaves exactly as with the plain order, until the presenter goes back or leaves the final leaderboard", () => {
+    let steps = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const next = random(seed), names = shuffled(KINDS.length, next), bare = quizOf(names), plainOrder = quizOf(names, names.map((_, index) => index));
+      const pacing = seed % 2 ? "presenter-paced" : "self-paced";
+      let a = sessionOf(pacing), b = sessionOf(pacing), now = 1000;
+      for (let step = 0; step < 40; step++) {
+        now += Math.floor(next() * 9000);
+        const type = (["start", "next", "next", "close", "reveal", "leaderboardShow", "timeout", "open"] as const)[Math.floor(next() * 8)];
+        const command = { type, role: "control" } as unknown as Command, left = run(a, bare, command, now), right = run(b, plainOrder, command, now);
+        expect({ seed, step, error: left.error, session: renamed(left.session, plain), messages: left.messages }).toEqual({ seed, step, error: right.error, session: renamed(right.session, plain), messages: right.messages });
+        a = left.session; b = right.session; steps++;
+      }
+    }
+    expect(steps).toBe(8000);
+  });
+});
+
 describe("a stored order behaves like the same items in that order", () => {
   it.each(["presenter-paced", "self-paced"] as const)("in a %s session, whatever the presenter and participants do", (pacing) => {
     const visited = new Set<SessionState>();
     let answered = 0, back = 0;
     for (let seed = 1; seed <= 250; seed++) {
       const next = random(seed), names = shuffled(KINDS.length, next), order = shuffled(KINDS.length, next);
-      const slots = quizOf(names, order), straight = quizOf(order.map((slot) => names[slot]));
+      const slots = quizOf(names, order), straight = quizOf(order.map((slot) => names[slot]), order.map((_, index) => index));
       const place = (slot: number) => order.indexOf(slot);
       let a = sessionOf(pacing), b = sessionOf(pacing), now = 1000;
       for (let step = 0; step < 60; step++) {
@@ -143,6 +162,43 @@ describe("an item placed behind the current one", () => {
     const { quiz, session } = started();
     expect(releasedQuestionIndexes(session, quiz)).toEqual([0, 1]);
     expect(JSON.stringify(participantStudyPayload(session, quiz, "ann", 5000))).not.toContain("Text 6");
+  });
+  // Items 0 (a slide) and 1, then item 6 placed first. The presenter closes item 1 and goes back.
+  const left = (close: boolean, order?: number[]) => {
+    const quiz = quizOf([0, 1, 6], order);
+    let session = { ...sessionOf("presenter-paced"), participants: new Map(sessionOf("presenter-paced").participants) } as Session;
+    const step = (type: string, now: number) => apply(session, quiz, { type, role: "control" } as unknown as Command, now);
+    session = step("start", 1000).session; session = step("next", 2000).session;
+    if (close) session = step("close", 3000).session;
+    session = step("previous", 4000).session;
+    return { quiz, step, session };
+  };
+  it.each([["the presenter closed it", true, 5000, "presenter"], ["its time ran out meanwhile", false, 22000, "timer"]] as const)("stays closed on return when %s", (_, close, at, by) => {
+    const result = left(close, [0, 1, 2]).step("next", at);
+    expect(result.session).toMatchObject({ currentQuestionIndex: 1, state: "QUESTION_CLOSED", closedByTimer: by === "timer", questionStartedAt: 2000 });
+    expect(result.nextDeadline).toBeNull();
+    expect(result.messages.map((message) => message.event)).toEqual([SocketEvents.QUESTION_OPEN, SocketEvents.QUESTION_CLOSE, SocketEvents.SESSION_STATE, SocketEvents.SESSION_STATE, SocketEvents.RESULTS_DISTRIBUTION]);
+    const answer = apply(result.session, quizOf([0, 1, 6], [0, 1, 2]), { type: "answerSubmit", studentId: "ann", sessionToken: "token", payload: { questionIndex: 1, selectedOptions: ["A"] } }, at + 1);
+    expect(answer.session.submissions).toEqual([]);
+    expect(apply(answer.session, quizOf([0, 1, 6], [0, 1, 2]), { type: "reveal" }, at + 2).session.state).toBe("REVEAL");
+  });
+  it("is still open on return when nothing closed it, with its first timing", () => {
+    expect(left(false, [0, 1, 2]).step("next", 21999)).toMatchObject({ nextDeadline: 22000, session: { state: "QUESTION_OPEN", questionStartedAt: 2000 } });
+  });
+  it("opens afresh after a re-run", () => {
+    const { quiz, step } = left(true, [0, 1, 2]);
+    const closed = step("next", 5000).session, again = apply(closed, quiz, { type: "rerun", role: "control", questionIndex: 1 }, 6000).session;
+    expect(again).toMatchObject({ state: "QUESTION_OPEN", questionStartedAt: 6000 });
+    expect(again.questionTiming!["1"].closed).toBeUndefined();
+  });
+  it("can be reached from the final leaderboard", () => {
+    const { quiz, session } = started();
+    const step = (from: Session, type: string, now: number) => apply(from, quiz, { type, role: "control" } as unknown as Command, now).session;
+    let at = session;
+    for (const type of ["close", "reveal", "leaderboardShow"]) at = step(at, type, 6000);
+    at = step(at, "leaderboardHide", 7000);
+    expect(at).toMatchObject({ currentQuestionIndex: 1, state: "REVEAL" });
+    expect(step(at, "previous", 8000)).toMatchObject({ currentQuestionIndex: 2, state: "QUESTION_OPEN" });
   });
   it("leaves Back as it was when there is no stored order", () => {
     const quiz = quizOf([1, 4]);

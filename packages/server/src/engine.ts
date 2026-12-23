@@ -525,6 +525,27 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     session.questionDeadlineAt = timing.deadlineAt;
     session.closedByTimer = false;
   };
+  // Only a session with a stored item order can return to a question that was left before its reveal.
+  const ordered = quiz.itemOrder !== undefined && !isSelfPaced(session);
+  const leaveClosed = () => {
+    const timing = session.questionTiming?.[String(session.currentQuestionIndex)];
+    if (ordered && session.state === "QUESTION_CLOSED" && timing) timing.closed = session.closedByTimer ? "timer" : "presenter";
+  };
+  /** Shows a question again as closed when it was left closed, or its time ran out meanwhile. */
+  const arriveClosed = (): boolean => {
+    const index = session.currentQuestionIndex, timing = session.questionTiming?.[String(index)];
+    if (!ordered || !timing || isSlideType(getQuestionType(questionAt(session, quiz))) || session.revealedQuestionIndexes?.has(index)
+      || !(timing.closed || (timing.deadlineAt !== null && now >= timing.deadlineAt))) return false;
+    preserveOpening();
+    session.state = "QUESTION_CLOSED";
+    session.closedByTimer = timing.closed !== "presenter";
+    openContext(); emitClosed();
+    return true;
+  };
+  const emitClosed = () => {
+    emit(SocketEvents.QUESTION_CLOSE, closePayload(session)); state();
+    emit(SocketEvents.RESULTS_DISTRIBUTION, { questionIndex: session.currentQuestionIndex, distribution: getDistribution(session, session.currentQuestionIndex) }, publicResultsHidden(session, now) ? "control" : "staff");
+  };
   if (session.resultScope && ["configurePolicy", "start", "next", "previous", "open", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "liveResults"].includes(command.type)) throw new EngineCommandError("Session has ended.");
   const availabilityPhase = sessionAvailabilityPhase(session, now);
   if (availabilityPhase === "deleted" && !["expireAvailability", "purgeAvailability", "snapshot", "join", "answerSubmit", "disconnect"].includes(command.type)) throw new EngineCommandError("Session data has been deleted.");
@@ -594,11 +615,13 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (session.state === "LOBBY") throw new EngineCommandError("Start the session before going back.");
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
       if (prev === undefined) throw new EngineCommandError("Already at the first item");
+      leaveClosed();
       session.currentQuestionIndex = prev;
+      if (arriveClosed()) break;
       // An item added or moved behind the current one may never have been revealed.
       // Going back to it opens it, as Next does, and must not show its answer.
       const opens = isSelfPaced(session) || isSlideType(getQuestionType(questionAt(session, quiz)));
-      const unrevealed = !opens && quiz.itemOrder !== undefined && !session.revealedQuestionIndexes?.has(prev);
+      const unrevealed = !opens && ordered && !session.revealedQuestionIndexes?.has(prev);
       session.state = opens || unrevealed ? "QUESTION_OPEN" : "REVEAL";
       if (session.state === "QUESTION_OPEN") {
         preserveOpening();
@@ -621,6 +644,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
         if (!isSlideType(getQuestionType(questionAt(session, quiz)))) throw new EngineCommandError("Close and reveal the current question before advancing.");
       } else transition(session, "QUESTION_OPEN");
       session.currentQuestionIndex = next;
+      if (arriveClosed()) break;
       if (!isSelfPaced(session) && !isSlideType(getQuestionType(questionAt(session, quiz))) && session.revealedQuestionIndexes?.has(next)) session.state = "REVEAL";
       if (session.state === "QUESTION_OPEN") {
         preserveOpening(); openContext(); state();
@@ -716,8 +740,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       }
       transition(session, "QUESTION_CLOSED");
       session.closedByTimer = command.type === "timeout";
-      emit(SocketEvents.QUESTION_CLOSE, closePayload(session)); state();
-      emit(SocketEvents.RESULTS_DISTRIBUTION, { questionIndex: session.currentQuestionIndex, distribution: getDistribution(session, session.currentQuestionIndex) }, publicResultsHidden(session, now) ? "control" : "staff");
+      emitClosed();
       break;
     case "reveal":
       if (isSelfPaced(session)) throw new EngineCommandError("Self-paced results remain hidden until End.");
@@ -752,7 +775,8 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       break;
     case "leaderboardHide":
       if (isSelfPaced(session)) break;
-      if (itemBeside(quiz, session.currentQuestionIndex, 1) === undefined) break;
+      // An item can be added before the last one while its leaderboard shows, so an ordered session can always go back to it.
+      if (!ordered && itemBeside(quiz, session.currentQuestionIndex, 1) === undefined) break;
       transition(session, "REVEAL");
       review();
       openContext(); emitReveal(); state();
