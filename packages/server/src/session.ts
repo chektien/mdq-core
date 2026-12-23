@@ -1,6 +1,6 @@
-import { activeSubmission, activeSubmissions, activeSubmissionsFor, activeSubmissionsOf, currentAttempt, normalizeAttemptState } from "./attempts";
+import { activeSubmission, activeSubmissions, activeSubmissionsFor, activeSubmissionsOf, archivedAttempts, currentAttempt, normalizeAttemptState } from "./attempts";
 import { availabilityPayload, sessionAvailabilityPhase } from "./availability";
-import { isSlideType, itemOrder, parseDeckPalette } from "@mdq/shared";
+import { isSlideType, itemOrder, itemPosition, parseDeckPalette } from "@mdq/shared";
 import {
   Session,
   SessionState,
@@ -83,6 +83,14 @@ function restoreSessionValue(value: unknown): unknown {
   return restored;
 }
 
+/** An order may leave out only an item nobody has met. One that leaves out more is damaged, like one that names an item twice. */
+function assertUsedItemsShown(session: Session, quiz: Quiz): void {
+  if (!quiz.itemOrder) return;
+  const used = [session.currentQuestionIndex, ...(session.releasedQuestionIndexes ?? []), ...(session.revealedQuestionIndexes ?? []),
+    ...(session.resultScope?.releasedQuestionIndexes ?? []), ...[...activeSubmissions(session), ...archivedAttempts(session)].map((entry) => entry.questionIndex)];
+  if (used.some((index) => quiz.questions[index] !== undefined && itemPosition(quiz, index) < 0)) throw new RangeError("The item order leaves out an item that was used.");
+}
+
 /** Restore a session previously returned by serializeSession. */
 export function deserializeSession(json: string): Session {
   const session = restoreSessionValue(JSON.parse(json)) as Session;
@@ -97,6 +105,7 @@ export function deserializeSession(json: string): Session {
   // A session saved before public keys and labels existed gets them now.
   ensureParticipantIdentity(session);
   normalizeAttemptState(session);
+  if (session.deckSnapshot) assertUsedItemsShown(session, session.deckSnapshot);
   return session;
 }
 

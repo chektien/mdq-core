@@ -250,12 +250,15 @@ const pollLiveMessages = (session: Session, quiz: Quiz, index: number, now: numb
   return messages;
 };
 
+/** The item a command or a reader names, unless a stored order leaves it out. */
+const shownItem = (quiz: Quiz, index: number) => itemPosition(quiz, index) < 0 ? undefined : quiz.questions[index];
+
 /** Audience-safe content; reading/previewing must never release an item. */
 export const publicQuestionPayload = (session: Session, quiz: Quiz, index: number, now: number): QuestionOpenPayload | null => {
   quiz = session.deckSnapshot ?? quiz;
   assertOrderedPolicy(session, quiz);
   if (sessionAvailabilityPhase(session, now) === "deleted" || !isQuestionReleased(session, index)) return null;
-  const q = quiz.questions[index];
+  const q = shownItem(quiz, index);
   if (!q) return null;
   const attendeeNotes: FoldoutNote[] | undefined = q.attendeeNotes?.length ? q.attendeeNotes : undefined;
   const timing = timingFor(session, quiz, index);
@@ -701,7 +704,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
       if (availabilityPhase !== "active") throw new EngineCommandError("Availability ended. Extend & reopen or deliberately End to show results.");
       if (!session.policy) throw new EngineCommandError("Legacy sessions cannot re-run questions.");
-      const index = command.questionIndex, target = Number.isSafeInteger(index) ? quiz.questions[index] : undefined;
+      const index = command.questionIndex, target = Number.isSafeInteger(index) ? shownItem(quiz, index) : undefined;
       if (!target) throw new EngineCommandError("Question not found.");
       if (isSlideType(getQuestionType(target))) throw new EngineCommandError("Slides have no answers to re-run.");
       const selfPaced = isSelfPaced(session);
@@ -875,7 +878,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       const seat = session.participants.get(studentId);
       if (seat && ((session.policy && !sessionToken) || (sessionToken !== undefined && sessionToken !== seat.sessionToken))) { reject(SEAT_IN_USE_MESSAGE); break; }
       if (!isSelfPaced(session) && payload.questionIndex !== session.currentQuestionIndex) { reject(`Question index mismatch: expected ${session.currentQuestionIndex}, got ${payload.questionIndex}.`); break; }
-      const q = quiz.questions[payload.questionIndex];
+      const q = shownItem(quiz, payload.questionIndex);
       if (!q) { reject(`Question ${session.currentQuestionIndex + 1} not found.`); break; }
       const attempt = payload.attempt === undefined ? 1 : payload.attempt;
       if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt !== currentAttempt(session, payload.questionIndex)) { reject("This question is on a different attempt. Refresh it and answer again."); break; }
@@ -925,7 +928,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (command.role !== "control") throw new EngineCommandError("Only the presenter can show or hide live results.");
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
       const { questionIndex, visible } = command;
-      if (!Number.isInteger(questionIndex) || getQuestionType(quiz.questions[questionIndex]) !== "poll") throw new EngineCommandError("live-results only applies to polls");
+      if (!Number.isInteger(questionIndex) || getQuestionType(shownItem(quiz, questionIndex)) !== "poll") throw new EngineCommandError("live-results only applies to polls");
       if (typeof visible !== "boolean") throw new EngineCommandError("Send visible as true or false.");
       session.liveResultsOverrides ??= {};
       session.liveResultsOverrides[String(questionIndex)] = visible;
@@ -936,7 +939,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     case "responsesVisibility": {
       if (command.role !== "control") throw new EngineCommandError("Only the presenter can hide or show responses.");
       const { questionIndex, hidden } = command;
-      const question = quiz.questions[questionIndex];
+      const question = shownItem(quiz, questionIndex);
       if (!Number.isInteger(questionIndex) || !question || !isOpenResponseQuestion(question)) throw new EngineCommandError("That question has no open responses.");
       if (typeof hidden !== "boolean") throw new EngineCommandError("Send hidden as true or false.");
       const responses = getOpenResponses(session, questionIndex);

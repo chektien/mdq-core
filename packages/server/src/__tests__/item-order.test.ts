@@ -2,6 +2,7 @@ import { isItemOrder, itemBeside, itemCount, itemOrder, itemPosition, Question, 
 import { apply, Command, endSessionAdvisory, EngineCommandError, ownAnswers, participantResultsPayload, participantStudyPayload, publicQuestionPayload, questionPosition } from "../engine";
 import { releasedQuestionIndexes } from "../policy";
 import { buildResultsCsv } from "../results-csv";
+import { getScoredQuestionCount } from "../scoring";
 import { deserializeSession, serializeSession, StateTransitionError } from "../session";
 
 type Kind = "slide" | "choice" | "poll" | "open";
@@ -85,7 +86,7 @@ const plain = (index: number) => index;
 describe("a stored order behaves like the same items in that order", () => {
   it.each(["presenter-paced", "self-paced"] as const)("in a %s session, whatever the presenter and participants do", (pacing) => {
     const visited = new Set<SessionState>();
-    let answered = 0, back = 0;
+    let answered = 0, back = 0, unshown = 0;
     for (let seed = 1; seed <= 250; seed++) {
       // Some slots hold an item that was removed before anyone saw it. The order leaves those out.
       const next = random(seed), names = [...shuffled(KINDS.length, next), ...[4, 2, 0].slice(Math.floor(next() * 4))], order = shuffled(names.length, next).slice(0, KINDS.length);
@@ -111,6 +112,22 @@ describe("a stored order behaves like the same items in that order", () => {
         expect({ where, error: left.error, deadline: left.nextDeadline, session: renamed(left.session, place), messages: renamed(left.messages, place) })
           .toEqual({ where, error: right.error, deadline: right.nextDeadline, session: renamed(right.session, plain), messages: renamed(right.messages, plain) });
         a = left.session; b = right.session; visited.add(a.state);
+        // The same press or answer for an item the order leaves out changes nothing and says nothing about it.
+        const gone = names.map((_, index) => index).filter((index) => !order.includes(index));
+        if (gone.length && a.deckSnapshot) {
+          const target = gone[Math.floor(next() * gone.length)], kind = KINDS[names[target]];
+          for (const press of [
+            { type: "answerSubmit", studentId: "ann", sessionToken: "token", payload: { questionIndex: target, attempt: 1, ...(kind === "open" ? { responseText: "Late" } : { selectedOptions: ["A"] }) } },
+            { type: "liveResults", role: "control", questionIndex: target, visible: true }, { type: "rerun", role: "control", questionIndex: target },
+            { type: "timeout", questionIndex: target, startedAt: now, deadline: now }, { type: "responseVisibility", role: "control", questionIndex: target, participantId: "ann", hidden: true },
+          ] as unknown as Command[]) {
+            const none = run(a, slots, press, now);
+            expect({ press, state: none.session, said: none.messages.filter((sent) => sent.event !== SocketEvents.ANSWER_REJECTED) }).toEqual({ press, state: a, said: [] });
+            unshown++;
+          }
+          expect([publicQuestionPayload(a, slots, target, now), releasedQuestionIndexes(a, slots).includes(target)]).toEqual([null, false]);
+        }
+        if (step % 10 === 0) a = deserializeSession(serializeSession(a));
         if (a.deckSnapshot) expect([a.deckSnapshot, b.deckSnapshot]).toEqual([slots, straight]);
         if (command.type === "previous" && !left.error) back++;
         const study = participantStudyPayload(a, slots, "ann", now), plainStudy = participantStudyPayload(b, straight, "ann", now);
@@ -125,7 +142,29 @@ describe("a stored order behaves like the same items in that order", () => {
     }
     expect(answered).toBeGreaterThan(200);
     expect(back).toBeGreaterThan(100);
+    expect(unshown).toBeGreaterThan(1000);
     expect([...visited]).toEqual(expect.arrayContaining(pacing === "self-paced" ? ["LOBBY", "QUESTION_OPEN"] : ["LOBBY", "QUESTION_OPEN", "QUESTION_CLOSED", "REVEAL", "LEADERBOARD"]));
+  });
+});
+
+describe("a stored session whose order leaves out an item that was used", () => {
+  const quiz = quizOf([1, 4, 6, 0], [1, 0, 3]);
+  const stored = (changes: Partial<Session>) => serializeSession({ ...sessionOf("self-paced"), state: "QUESTION_OPEN", currentQuestionIndex: 1, releasedQuestionIndexes: new Set([0, 1]), deckSnapshot: quiz, ...changes } as Session);
+  const answer = { questionIndex: 2, studentId: "ann", selectedOptions: ["A"], submittedAt: 1000 };
+  it("is read when it leaves out only an unused one", () => {
+    expect(deserializeSession(stored({})).deckSnapshot?.itemOrder).toEqual([1, 0, 3]);
+    expect(getScoredQuestionCount(quiz)).toBe(2);
+  });
+  it.each([["released", { releasedQuestionIndexes: new Set([0, 1, 2]) }], ["revealed", { revealedQuestionIndexes: new Set([2]) }], ["on screen", { currentQuestionIndex: 2 }],
+    ["answered", { submissions: [answer] }], ["answered in an earlier attempt", { questionAttempts: { "2": 2 }, attemptArchive: [{ questionIndex: 2, attempt: 1, archivedAt: 2000, submissions: [answer] }] }],
+    ["in the results", { resultScope: { releasedQuestionIndexes: [0, 2], endedAt: 3000 } }]] as [string, unknown][])("is refused when the item was %s", (_, changes) => {
+    expect(() => deserializeSession(stored(changes as Partial<Session>))).toThrow("The item order leaves out an item that was used.");
+  });
+  it("shows and takes nothing for it, even in a session that was not read from storage", () => {
+    const session = { ...sessionOf("self-paced"), state: "QUESTION_OPEN", currentQuestionIndex: 1, releasedQuestionIndexes: new Set([0, 1, 2]), deckSnapshot: quiz } as Session;
+    expect(publicQuestionPayload(session, quiz, 2, 1000)).toBeNull();
+    const sent = apply(session, quiz, { type: "answerSubmit", studentId: "ann", sessionToken: "token", payload: { questionIndex: 2, attempt: 1, selectedOptions: ["A"] } } as unknown as Command, 1000);
+    expect([sent.session.submissions.length, sent.messages.map((one) => one.event)]).toEqual([0, [SocketEvents.ANSWER_REJECTED]]);
   });
 });
 

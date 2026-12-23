@@ -35,5 +35,5 @@ export function buildScoredCorrectAnswersMap(quiz: Quiz): Map<number, string[]> 
 }
 
 export function getScoredQuestionCount(quiz: Quiz): number {
-  return quiz.questions.filter((question) => isScoredQuestion(question)).length;
+  return itemOrder(quiz).filter((index) => isScoredQuestion(quiz.questions[index])).length;
 }
