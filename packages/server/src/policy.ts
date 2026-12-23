@@ -1,5 +1,5 @@
 import { sessionAvailabilityPhase } from "./availability";
-import { Quiz, Session, SessionPolicy, SessionResultMetadata } from "@mdq/shared";
+import { itemOrder, Quiz, Session, SessionPolicy, SessionResultMetadata } from "@mdq/shared";
 import { buildScoredCorrectAnswersMap } from "./scoring";
 
 export const defaultSessionPolicy = (): SessionPolicy => ({ schemaVersion: 2,
@@ -7,12 +7,12 @@ export const defaultSessionPolicy = (): SessionPolicy => ({ schemaVersion: 2,
 /** Missing policy is a legacy record, not a new default or invented release history. */
 export const sessionPolicy = (session: Session): SessionPolicy | null => session.policy ?? null;
 export const isSelfPaced = (session: Session): boolean => session.policy?.pacing === "self-paced";
-/** Result scope only: legacy grading deliberately retains its historical whole deck scope. */
+/** Item indexes in the order they are shown. Result scope only: legacy grading deliberately retains its historical whole deck scope. */
 export function releasedQuestionIndexes(session: Session, quiz: Quiz): number[] {
   quiz = session.deckSnapshot ?? quiz;
-  return session.policy ? [...(session.resultScope?.releasedQuestionIndexes ?? session.releasedQuestionIndexes ?? [])]
-    .filter((i) => Number.isInteger(i) && !!quiz.questions[i]).sort((a, b) => a - b)
-    : quiz.questions.map((_, i) => i);
+  if (!session.policy) return itemOrder(quiz);
+  const released = new Set(session.resultScope?.releasedQuestionIndexes ?? session.releasedQuestionIndexes ?? []);
+  return itemOrder(quiz).filter((i) => released.has(i));
 }
 export function isQuestionReleased(session: Session, index: number): boolean {
   return Number.isInteger(index) && index >= 0 && (session.policy

@@ -1,0 +1,152 @@
+import { isItemOrder, itemBeside, itemOrder, itemPosition, Question, Quiz, Session, SessionState, SocketEvents } from "@mdq/shared";
+import { apply, Command, EngineCommandError, participantResultsPayload, participantStudyPayload, questionPosition } from "../engine";
+import { releasedQuestionIndexes } from "../policy";
+import { buildResultsCsv } from "../results-csv";
+import { StateTransitionError } from "../session";
+
+type Kind = "slide" | "choice" | "poll" | "open";
+const KINDS: Kind[] = ["slide", "choice", "poll", "open", "choice", "slide", "choice"];
+const item = (name: number, index: number): Question => {
+  const kind = KINDS[name];
+  return { index, topic: `Item ${name}`, textMd: `Text ${name}`, textHtml: `<p>Text ${name}</p>`,
+    options: kind === "choice" || kind === "poll" ? ["A", "B"].map((label) => ({ label, textMd: `${name}${label}`, textHtml: `${name}${label}` })) : [],
+    correctOptions: kind === "choice" ? ["A"] : [], allowsMultiple: false, explanation: `Explanation ${name}`, timeLimitSec: kind === "slide" ? null : 20,
+    ...(kind === "poll" ? { isPoll: true } : {}),
+    questionType: ({ slide: "slide", choice: "multiple_choice", poll: "poll", open: "open_response" } as const)[kind] };
+};
+const quizOf = (names: number[], itemOrderList?: number[]): Quiz => ({ week: "sample", title: "Sample", sourceFile: "sample.md",
+  questions: names.map(item), ...(itemOrderList ? { itemOrder: itemOrderList } : {}) });
+const sessionOf = (pacing: "presenter-paced" | "self-paced"): Session => ({
+  sessionId: "session", sessionCode: "SAMPLE1", week: "sample", mode: "open", state: "LOBBY", currentQuestionIndex: -1, createdAt: 0,
+  policy: { schemaVersion: 2, pacing, ranking: "automatic", effectiveTiming: pacing === "self-paced" ? "untimed" : "authored" },
+  revealedQuestionIndexes: new Set<number>(), submissions: [],
+  participants: new Map(["ann", "bob"].map((studentId) => [studentId, { studentId, publicKey: `key-${studentId}`, label: `Participant ${studentId}`,
+    sessionToken: "token", socketId: `socket-${studentId}`, joinedAt: 0, connected: true }])) } as Session);
+const run = (session: Session, quiz: Quiz, command: Command, now: number) => {
+  try { return { ...apply(session, quiz, command, now), error: null as string | null }; }
+  catch (error) { if (!(error instanceof EngineCommandError || error instanceof StateTransitionError)) throw error; return { session, messages: [], nextDeadline: null, error: error.message }; }
+};
+
+describe("item order helpers", () => {
+  it("reads an absent order as the array's own order", () => {
+    const quiz = quizOf([0, 1, 2]);
+    expect(itemOrder(quiz)).toEqual([0, 1, 2]);
+    expect([itemBeside(quiz, 0, -1), itemBeside(quiz, 0, 1), itemBeside(quiz, 2, 1), itemPosition(quiz, 2)]).toEqual([undefined, 1, undefined, 2]);
+  });
+  it("follows a stored order", () => {
+    const quiz = quizOf([0, 1, 2], [2, 0, 1]);
+    expect([itemBeside(quiz, 0, -1), itemBeside(quiz, 0, 1), itemBeside(quiz, 1, 1), itemPosition(quiz, 2)]).toEqual([2, 1, undefined, 0]);
+  });
+  it.each([[[0, 1]], [[0, 1, 1]], [[0, 1, 3]], [[0, 1, -1]], [[0, 1, 1.5]], [[0, 1, 2, 3]], ["012"], [null]])("refuses the damaged order %j instead of guessing one", (order) => {
+    expect(isItemOrder(order, 3)).toBe(false);
+    expect(() => itemOrder({ ...quizOf([0, 1, 2]), itemOrder: order as number[] })).toThrow("Invalid item order.");
+  });
+});
+
+/** A small seeded generator, so a failure names the seed that repeats it. */
+const random = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+const shuffled = (count: number, next: () => number) => {
+  const list = Array.from({ length: count }, (_, i) => i);
+  for (let i = count - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  return list;
+};
+const INDEX_KEYS = new Set(["index", "questionIndex", "currentQuestionIndex"]);
+const INDEX_LISTS = new Set(["releasedQuestionIndexes", "revealedQuestionIndexes", "scoredQuestionIndexes", "answeredQuestions", "answerableQuestionIndexes"]);
+const INDEX_MAPS = new Set(["questionTiming", "questionAttempts", "hiddenResponses", "shownResponses", "liveResultsOverrides"]);
+const KEYED_LISTS = new Set(["answers", "attemptArchive"]);
+/** Rewrites every item index through `to`, and drops the stored order itself. */
+const renamed = (value: unknown, to: (index: number) => number, key = ""): unknown => {
+  if (typeof value === "string") return value.replace(/^(Question index mismatch: expected )(-?\d+)(, got )(\d+)/, (_, a, from, b, got) => `${a}${Number(from) < 0 ? from : to(Number(from))}${b}${to(Number(got))}`);
+  if (typeof value === "number" && INDEX_KEYS.has(key)) return value < 0 ? value : to(value);
+  if (value instanceof Set) return renamed([...value], to, key);
+  if (value instanceof Map) return [...value].map(([id, entry]) => [id, renamed(entry, to)]);
+  if (Array.isArray(value)) {
+    if (INDEX_LISTS.has(key)) return value.map(to).sort((a, b) => a - b);
+    const list = value.map((entry) => renamed(entry, to));
+    return KEYED_LISTS.has(key) ? (list as { questionIndex: number }[]).sort((a, b) => a.questionIndex - b.questionIndex) : list;
+  }
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).filter(([name]) => name !== "deckSnapshot" && name !== "itemOrder").map(([name, entry]) =>
+    [name, INDEX_MAPS.has(name) && entry ? Object.fromEntries(Object.entries(entry).map(([index, kept]) => [to(Number(index)), renamed(kept, to)]).sort((a, b) => Number(a[0]) - Number(b[0]))) : renamed(entry, to, name)]));
+};
+const plain = (index: number) => index;
+
+describe("a stored order behaves like the same items in that order", () => {
+  it.each(["presenter-paced", "self-paced"] as const)("in a %s session, whatever the presenter and participants do", (pacing) => {
+    const visited = new Set<SessionState>();
+    let answered = 0, back = 0;
+    for (let seed = 1; seed <= 250; seed++) {
+      const next = random(seed), names = shuffled(KINDS.length, next), order = shuffled(KINDS.length, next);
+      const slots = quizOf(names, order), straight = quizOf(order.map((slot) => names[slot]));
+      const place = (slot: number) => order.indexOf(slot);
+      let a = sessionOf(pacing), b = sessionOf(pacing), now = 1000;
+      for (let step = 0; step < 60; step++) {
+        now += Math.floor(next() * 9000);
+        // Mostly the item on screen, sometimes any other.
+        const slot = next() < 0.7 && a.currentQuestionIndex >= 0 ? a.currentQuestionIndex : Math.floor(next() * names.length), who = next() < 0.5 ? "ann" : "bob", pick = next();
+        const at = (index: number): Command => {
+          const kind = KINDS[names[slot]];
+          if (pick < 0.35) return { type: "answerSubmit", studentId: who, sessionToken: "token", payload: { questionIndex: index, attempt: a.questionAttempts?.[String(slot)] ?? 1, ...(kind === "open" ? { responseText: `From ${who}` } : { selectedOptions: [pick < 0.2 ? "A" : "B"] }) } };
+          if (pick < 0.4) return { type: "liveResults", role: "control", questionIndex: index, visible: pick < 0.38 } as Command;
+          if (pick < 0.45) return { type: "rerun", role: "control", questionIndex: index } as Command;
+          const type = (["start", "next", "next", "next", "previous", "close", "reveal", "reveal", "leaderboardShow", "leaderboardHide", "timeout"] as const)[Math.floor((pick - 0.45) / 0.55 * 11)];
+          return { type, role: "control" } as unknown as Command;
+        };
+        const command = at(slot), left = run(a, slots, command, now), right = run(b, straight, at(place(slot)), now);
+        const where = `seed ${seed}, step ${step}, ${command.type}`;
+        expect({ where, error: left.error, deadline: left.nextDeadline, session: renamed(left.session, place), messages: renamed(left.messages, place) })
+          .toEqual({ where, error: right.error, deadline: right.nextDeadline, session: renamed(right.session, plain), messages: renamed(right.messages, plain) });
+        a = left.session; b = right.session; visited.add(a.state); answered = Math.max(answered, a.submissions.length);
+        if (command.type === "previous" && !left.error) back++;
+        const study = participantStudyPayload(a, slots, "ann", now), plainStudy = participantStudyPayload(b, straight, "ann", now);
+        expect(study.items.map((entry) => place(entry.questionIndex))).toEqual(plainStudy.items.map((entry) => entry.questionIndex));
+      }
+      const end = { type: "end", role: "control" } as unknown as Command;
+      if (a.state === "LOBBY") continue;
+      a = run(a, slots, end, now).session; b = run(b, straight, end, now).session;
+      expect(buildResultsCsv(a, slots, { now })).toBe(buildResultsCsv(b, straight, { now }));
+      expect(renamed(participantResultsPayload(a, slots, "ann", now), place)).toEqual(renamed(participantResultsPayload(b, straight, "ann", now), plain));
+    }
+    expect(answered).toBeGreaterThan(3);
+    expect(back).toBeGreaterThan(100);
+    expect([...visited]).toEqual(expect.arrayContaining(pacing === "self-paced" ? ["LOBBY", "QUESTION_OPEN"] : ["LOBBY", "QUESTION_OPEN", "QUESTION_CLOSED", "REVEAL", "LEADERBOARD"]));
+  });
+});
+
+describe("an item placed behind the current one", () => {
+  // Started on items 1 and 4, both multiple choice. Item 6 is then added between them.
+  const started = () => {
+    const before = quizOf([1, 4]);
+    let session = sessionOf("presenter-paced");
+    for (const type of ["start", "close", "reveal", "next"]) session = apply(session, before, { type, role: "control" } as unknown as Command, 1000).session;
+    const quiz = quizOf([1, 4, 6], [0, 2, 1]);
+    return { quiz, session: { ...session, deckSnapshot: quiz } as Session };
+  };
+  it("opens on Back, and does not show its answer", () => {
+    const { quiz, session } = started();
+    const result = apply(session, quiz, { type: "previous", role: "control" } as unknown as Command, 5000);
+    expect(result.session).toMatchObject({ currentQuestionIndex: 2, state: "QUESTION_OPEN", questionStartedAt: 5000, questionDeadlineAt: 25000 });
+    expect(result.nextDeadline).toBe(25000);
+    expect(result.messages.map((message) => message.event)).toEqual(expect.arrayContaining([SocketEvents.QUESTION_OPEN, SocketEvents.ANSWER_COUNT]));
+    expect(result.messages.map((message) => message.event)).not.toContain(SocketEvents.RESULTS_REVEAL);
+    expect(JSON.stringify(result.messages)).not.toContain("Explanation 6");
+    expect(questionPosition(quiz, 2)).toEqual({ questionNumber: 2, questionTotal: 3 });
+  });
+  it("still shows the result of a revealed item, and keeps an opened item's timing", () => {
+    const { quiz, session } = started();
+    const step = (from: Session, type: string, now: number) => apply(from, quiz, { type, role: "control" } as unknown as Command, now).session;
+    const inserted = step(session, "previous", 5000), first = step(inserted, "previous", 6000);
+    expect(first).toMatchObject({ currentQuestionIndex: 0, state: "REVEAL" });
+    expect(step(first, "next", 9000)).toMatchObject({ currentQuestionIndex: 2, state: "QUESTION_OPEN", questionStartedAt: 5000, questionDeadlineAt: 25000 });
+  });
+  it("is not released to participants by being placed there", () => {
+    const { quiz, session } = started();
+    expect(releasedQuestionIndexes(session, quiz)).toEqual([0, 1]);
+    expect(JSON.stringify(participantStudyPayload(session, quiz, "ann", 5000))).not.toContain("Text 6");
+  });
+  it("leaves Back as it was when there is no stored order", () => {
+    const quiz = quizOf([1, 4]);
+    const session = { ...sessionOf("presenter-paced"), state: "REVEAL", currentQuestionIndex: 1, deckSnapshot: quiz } as Session;
+    expect(apply(session, quiz, { type: "previous", role: "control" } as unknown as Command, 5000).session.state).toBe("REVEAL");
+  });
+});

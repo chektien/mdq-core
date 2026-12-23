@@ -1,7 +1,7 @@
 import { activeSubmission, activeSubmissions, activeSubmissionsBySeat, activeSubmissionsOf, archiveActiveAttempt, currentAttempt, hasAnyAnswers } from "./attempts";
 import { availabilityAlarmMatches, availabilityPayload, nextAvailabilityAlarm, sessionAvailabilityPhase, validateAvailabilityDeadline } from "./availability";
 import { defaultSessionPolicy, effectiveRanking, getSessionScoredQuestionCount, isQuestionReleased, isSelfPaced, publicResultsHidden, releasedQuestionIndexes, scoredCorrectAnswersForSession } from "./policy";
-import { isSlideType } from "@mdq/shared";
+import { isSlideType, itemBeside, itemOrder, itemPosition } from "@mdq/shared";
 import { containsBlockedLanguage, BLOCKED_LANGUAGE_MESSAGE } from "./text-filter";
 import {
   Question, Quiz, Session, SessionState, SocketEvents, QuestionOpenPayload, QuestionClosePayload, FoldoutNote,
@@ -193,8 +193,9 @@ export const timingFor = (session: Session, quiz: Quiz, index = session.currentQ
 export const questionPosition = (quiz: Quiz, questionIndex: number): { questionNumber?: number; questionTotal?: number } => {
   const q = quiz.questions[questionIndex];
   if (!q || isSlideType(getQuestionType(q))) return {};
+  const shown = itemOrder(quiz);
   return {
-    questionNumber: quiz.questions.slice(0, questionIndex + 1).filter((item) => !isSlideType(getQuestionType(item))).length,
+    questionNumber: shown.slice(0, itemPosition(quiz, questionIndex) + 1).filter((index) => !isSlideType(getQuestionType(quiz.questions[index]))).length,
     questionTotal: quiz.questions.filter((item) => !isSlideType(getQuestionType(item))).length,
   };
 };
@@ -583,21 +584,26 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (session.state !== "LOBBY") throw new EngineCommandError("The session has already started.");
       transition(session, "QUESTION_OPEN");
       if (session.policy) { session.policyFrozen = true; session.deckSnapshot = JSON.parse(JSON.stringify(quiz)) as Quiz; quiz = session.deckSnapshot; }
-      session.currentQuestionIndex = 0;
+      session.currentQuestionIndex = itemOrder(quiz)[0];
       preserveOpening();
       openContext(); state();
       if (!isSlideType(getQuestionType(questionAt(session, quiz)))) emitCount();
       break;
     case "previous": {
-      const prev = session.currentQuestionIndex - 1;
+      const prev = itemBeside(quiz, session.currentQuestionIndex, -1);
       if (session.state === "LOBBY") throw new EngineCommandError("Start the session before going back.");
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
-      if (prev < 0) throw new EngineCommandError("Already at the first item");
+      if (prev === undefined) throw new EngineCommandError("Already at the first item");
       session.currentQuestionIndex = prev;
-      session.state = isSelfPaced(session) || isSlideType(getQuestionType(questionAt(session, quiz))) ? "QUESTION_OPEN" : "REVEAL";
+      // An item added or moved behind the current one may never have been revealed.
+      // Going back to it opens it, as Next does, and must not show its answer.
+      const opens = isSelfPaced(session) || isSlideType(getQuestionType(questionAt(session, quiz)));
+      const unrevealed = !opens && quiz.itemOrder !== undefined && !session.revealedQuestionIndexes?.has(prev);
+      session.state = opens || unrevealed ? "QUESTION_OPEN" : "REVEAL";
       if (session.state === "QUESTION_OPEN") {
         preserveOpening();
         openContext(); state();
+        if (unrevealed) emitCount();
       } else {
         session.questionStartedAt = session.questionTiming?.[String(prev)]?.startedAt;
         session.questionDeadlineAt = session.questionTiming?.[String(prev)]?.deadlineAt;
@@ -606,8 +612,8 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       break;
     }
     case "next": {
-      const next = session.currentQuestionIndex + 1;
-      if (next >= quiz.questions.length) throw new EngineCommandError("No more questions");
+      const next = itemBeside(quiz, session.currentQuestionIndex, 1);
+      if (next === undefined) throw new EngineCommandError("No more questions");
       if (session.state === "LOBBY") throw new EngineCommandError("Start the session before advancing.");
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
       if (isSelfPaced(session)) session.state = "QUESTION_OPEN";
@@ -632,7 +638,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
         throw new EngineCommandError("Revealed questions cannot be reopened.");
       }
       transition(session, "QUESTION_OPEN");
-      if (session.currentQuestionIndex < 0) session.currentQuestionIndex = 0;
+      if (session.currentQuestionIndex < 0) session.currentQuestionIndex = itemOrder(quiz)[0];
       preserveOpening();
       openContext(); state();
       if (!isSlideType(getQuestionType(questionAt(session, quiz)))) emitCount();
@@ -746,7 +752,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       break;
     case "leaderboardHide":
       if (isSelfPaced(session)) break;
-      if (session.currentQuestionIndex >= quiz.questions.length - 1) break;
+      if (itemBeside(quiz, session.currentQuestionIndex, 1) === undefined) break;
       transition(session, "REVEAL");
       review();
       openContext(); emitReveal(); state();

@@ -658,7 +658,41 @@ export interface Quiz {
   /** Those settings as CSS custom properties for the slide surface. Absent when the header has none. */
   style?: DeckStyle;
   questions: Question[];
+  /**
+   * The order items are shown in, as indexes into `questions`. Absent means the
+   * array's own order. An adapter sets it when it adds or moves items in a
+   * running session: an item then keeps its index, so answers, timing and
+   * reveals stay with it, and only its position changes. Always complete.
+   */
+  itemOrder?: number[];
   sourceFile: string;
+}
+
+/** True when `order` names each of `count` items exactly once. */
+export function isItemOrder(order: unknown, count: number): order is number[] {
+  return Array.isArray(order) && order.length === count && new Set(order).size === count
+    && order.every((index) => Number.isInteger(index) && index >= 0 && index < count);
+}
+
+/**
+ * Item indexes in the order they are shown. A present but damaged order throws:
+ * guessing one could show an item, or its answer, too early.
+ */
+export function itemOrder(quiz: Pick<Quiz, "questions" | "itemOrder">): number[] {
+  if (quiz.itemOrder === undefined) return quiz.questions.map((_, index) => index);
+  if (!isItemOrder(quiz.itemOrder, quiz.questions.length)) throw new RangeError("Invalid item order.");
+  return quiz.itemOrder;
+}
+
+/** Where an item is shown, from 0, or -1 when there is no such item. */
+export function itemPosition(quiz: Pick<Quiz, "questions" | "itemOrder">, index: number): number {
+  return itemOrder(quiz).indexOf(index);
+}
+
+/** The index of the item `step` places from the one at `index`, or undefined past either end. */
+export function itemBeside(quiz: Pick<Quiz, "questions" | "itemOrder">, index: number, step: 1 | -1): number | undefined {
+  const order = itemOrder(quiz);
+  return order[order.indexOf(index) + step];
 }
 
 export type SessionMode = "strict" | "open";
