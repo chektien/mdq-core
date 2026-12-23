@@ -254,7 +254,7 @@ export const publicQuestionPayload = (session: Session, quiz: Quiz, index: numbe
   const attendeeNotes: FoldoutNote[] | undefined = q.attendeeNotes?.length ? q.attendeeNotes : undefined;
   const timing = timingFor(session, quiz, index);
   return {
-    questionIndex: index, topic: q.topic, text: q.textHtml,
+    questionIndex: index, ...(quiz.itemOrder ? { itemPosition: itemPosition(quiz, index) } : {}), topic: q.topic, text: q.textHtml,
     questionType: getQuestionType(q), attendeeNotes, slideMedia: q.slideMedia,
     slideMediaPosition: q.slideMediaPosition, slideMediaOpacity: q.slideMediaOpacity,
     slideBackground: q.slideBackground, slideLiveEmbed: q.slideLiveEmbed,

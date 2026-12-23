@@ -353,6 +353,8 @@ export const JOIN_LOCKED_MESSAGE = "This session is not taking new participants.
 
 export interface QuestionOpenPayload {
   questionIndex: number;
+  /** Where the item is shown, from 0. Sent only in a session with a stored item order. Otherwise it is `questionIndex`. */
+  itemPosition?: number;
   topic: string;
   text: string; // rendered HTML
   questionType?: QuestionType;

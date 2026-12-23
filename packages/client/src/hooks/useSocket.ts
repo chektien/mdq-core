@@ -63,6 +63,8 @@ function getClientInstanceId(): string {
 
 export interface QuestionState {
   questionIndex: number;
+  /** Where the item is shown, from 0, in a session with a stored item order. */
+  itemPosition?: number;
   topic: string;
   text: string;
   questionType: QuestionType;

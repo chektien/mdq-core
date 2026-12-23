@@ -60,6 +60,7 @@ import SlideBackgroundLayer from "../components/SlideBackgroundLayer";
 import PresenterNotesPanel from "../components/PresenterNotesPanel";
 import { getPresenterQuestionModeText, getRevealActionLabel } from "../questionMode";
 import { decidePresenterKey, documentHasOpenDialog, navBlockedReason, pickNavAction, type PresenterNavContext } from "../presenterKeys";
+import { presenterPlace } from "../presenterPlace";
 import { readShowStudentIds, saveShowStudentIds } from "../showStudentIds";
 import { answeredLabel, restartCountdownDetail, closedLabel as closedLabelFor, pluralize, positionLabel as positionLabelFor } from "../instructorText";
 
@@ -262,6 +263,7 @@ export default function InstructorView({
   }, []);
   const [totalQuestionsInQuiz, setTotalQuestionsInQuiz] = useState(0);
   const [questionHeadings, setQuestionHeadings] = useState<string[]>([]);
+  const [itemOrder, setItemOrder] = useState<number[] | undefined>(undefined);
   const [questionSummaries, setQuestionSummaries] = useState<QuestionSummary[]>([]);
   const [quizLabel, setQuizLabel] = useState("");
   // Whether the deck uses Participant IDs. With `participant-id: false` the name is the ID, so the console has no IDs to show.
@@ -391,6 +393,7 @@ export default function InstructorView({
         theme: snapshot.theme,
         palette: snapshot.palette,
         questionHeadings: snapshot.questionHeadings || [],
+        itemOrder: snapshot.itemOrder,
         questionSummaries: snapshot.questionSummaries || [],
       };
 
@@ -400,6 +403,7 @@ export default function InstructorView({
       setSelectedWeek(snapshot.week);
       setTotalQuestionsInQuiz(snapshot.questionCount);
       setQuestionHeadings(snapshot.questionHeadings || []);
+      setItemOrder(snapshot.itemOrder);
       setQuestionSummaries(snapshot.questionSummaries || []);
       setQuizLabel(deckLabel(snapshot.title, snapshot.week));
       setDeckUsesStudentIds(snapshot.studentIds !== false);
@@ -517,6 +521,7 @@ export default function InstructorView({
       const deck = decks.find((q) => q.week === selectedWeek);
       if (deck) setTotalQuestionsInQuiz(deck.questionCount);
       setQuestionHeadings(info.questionHeadings || []);
+      setItemOrder(info.itemOrder);
       setQuestionSummaries(info.questionSummaries || []);
       setQuizLabel(deckLabel(deck?.title, deck?.week || selectedWeek));
       setDeckUsesStudentIds(info.studentIds !== false);
@@ -594,6 +599,7 @@ export default function InstructorView({
     setAccessInfo(null);
     setTotalQuestionsInQuiz(0);
     setQuestionHeadings([]);
+    setItemOrder(undefined);
     setQuestionSummaries([]);
     setQuizLabel("");
     setDeckUsesStudentIds(true);
@@ -901,6 +907,7 @@ export default function InstructorView({
       accessInfo={accessInfo}
       totalQuestionsInQuiz={totalQuestionsInQuiz}
       questionHeadings={questionHeadings}
+      itemOrder={itemOrder}
       questionSummaries={questionSummaries}
       quizLabel={quizLabel}
       restoredQuestionCache={restoredQuestionCache}
@@ -936,6 +943,7 @@ function LiveView({
   accessInfo,
   totalQuestionsInQuiz,
   questionHeadings,
+  itemOrder,
   quizLabel,
   restoredQuestionCache,
   restoredRevealCache,
@@ -964,6 +972,7 @@ function LiveView({
   accessInfo: AccessInfo | null;
   totalQuestionsInQuiz: number;
   questionHeadings: string[];
+  itemOrder?: number[];
   questionSummaries: QuestionSummary[];
   quizLabel: string;
   restoredQuestionCache: Record<number, QuestionState>;
@@ -1026,13 +1035,9 @@ function LiveView({
 
   const isReviewing = reviewQuestionIndex !== null;
   const liveQuestionIndex = q?.questionIndex ?? rev?.questionIndex ?? -1;
-  const availableQuestionIndices = Object.keys(questionCache)
-    .map((idx) => parseInt(idx, 10))
-    .filter((idx) => !Number.isNaN(idx))
-    .sort((a, b) => a - b);
-  const availableReviewIndices = availableQuestionIndices.filter((idx) => (
-    liveQuestionIndex >= 0 ? idx <= liveQuestionIndex : true
-  ));
+  const place = presenterPlace(itemOrder, totalQuestionsInQuiz, liveQuestionIndex,
+    Object.keys(questionCache).map((idx) => parseInt(idx, 10)).filter((idx) => !Number.isNaN(idx)));
+  const availableReviewIndices = place.review;
 
   const displayQuestion = isReviewing && reviewQuestionIndex !== null
     ? questionCache[reviewQuestionIndex] ?? null
@@ -1072,11 +1077,11 @@ function LiveView({
   } : null, [displayQuestion, displayHeading]);
   const nextQuestionHeading = isReviewing
     ? null
-    : getQuestionHeading(liveQuestionIndex >= 0 ? liveQuestionIndex + 1 : 0);
+    : getQuestionHeading(place.next);
   // Prev names the item before the current one, the way Next names the one after.
-  const previousQuestionHeading = isReviewing || liveQuestionIndex <= 0
+  const previousQuestionHeading = isReviewing
     ? null
-    : getQuestionHeading(liveQuestionIndex - 1);
+    : getQuestionHeading(place.previous);
 
   // Determine which controls to show
   const liveIsSlide = isSlideType(q?.questionType);
@@ -1085,14 +1090,16 @@ function LiveView({
   const canNext =
     (state === "REVEAL" || (state === "QUESTION_OPEN" && (liveIsSlide || selfPaced))) &&
     q &&
-    q.questionIndex < totalQuestionsInQuiz - 1;
-  const canPrev = !isReviewing && state !== "LOBBY" && state !== "ENDED" && liveQuestionIndex > 0;
+    !place.isLast;
+  const canPrev = !isReviewing && state !== "LOBBY" && state !== "ENDED" && !place.isFirst;
   // A leaderboard ranks scored questions, so it is offered once one has been revealed.
   const hasRevealedScoredQuestion = Object.values(revealCache).some(
     (reveal) => reveal.questionType === "multiple_choice" && !reveal.isPoll,
   );
   const canShowLeaderboard = !selfPaced && state === "REVEAL" && !liveIsSlide && hasRevealedScoredQuestion;
-  const isFinalQuestion = liveQuestionIndex >= totalQuestionsInQuiz - 1;
+  const isFinalQuestion = place.isLast;
+  // An item may have been added before the last one while its leaderboard shows, so an ordered session goes back to the deck.
+  const reviewsFinal = isFinalQuestion && itemOrder === undefined;
   // "Time's up" only when the timer ran out; closing early just closes the answers.
   const closedLabel = closedLabelFor(sock.timedOut);
   const noVotesClosed = state === "QUESTION_CLOSED" && !isReviewing && displayQuestion?.isPoll === true && (sock.answerCount?.submitted ?? 0) === 0;
@@ -1250,7 +1257,7 @@ function LiveView({
 
   const navNotice = usePresenterNavigation(liveSurfaceNavActions, {
     state, selfPaced, liveIsSlide, isReviewing, loading, waitingReason,
-    isFirst: isReviewing ? currentReviewListIndex <= 0 : liveQuestionIndex <= 0,
+    isFirst: isReviewing ? currentReviewListIndex <= 0 : place.isFirst,
     isLast: isReviewing ? currentReviewListIndex >= availableReviewIndices.length - 1 : isFinalQuestion,
     revealActionLabel: liveRevealActionLabel,
   });
@@ -1298,9 +1305,9 @@ function LiveView({
       return [
         ...reconnect,
         {
-          label: isFinalQuestion ? "Review Final" : "Back to Quiz",
+          label: reviewsFinal ? "Review Final" : "Back to Quiz",
           onClick: () => {
-            if (isFinalQuestion) {
+            if (reviewsFinal) {
               setReviewQuestionIndex(liveQuestionIndex);
               return;
             }

@@ -55,7 +55,7 @@ export function useParticipantStudy(sessionId: string | null, sock: UseSocketRet
     const list = data?.items ?? [];
     const current = sock.currentQuestion;
     if (!current || list.some(item => item.questionIndex === current.questionIndex && (item.attempt ?? 1) > (current.attempt ?? 1))) return list;
-    return [...list.filter(item => item.questionIndex !== current.questionIndex), current].sort((a, b) => a.questionIndex - b.questionIndex);
+    return [...list.filter(item => item.questionIndex !== current.questionIndex), current].sort((a, b) => (a.itemPosition ?? a.questionIndex) - (b.itemPosition ?? b.questionIndex));
   }, [data, sock.currentQuestion]);
   const viewedIndex = following ? sock.currentQuestion?.questionIndex ?? data?.currentQuestionIndex : navigation?.index;
   const item = items.find(item => item.questionIndex === viewedIndex);

@@ -70,6 +70,8 @@ const renamed = (value: unknown, to: (index: number) => number, key = ""): unkno
     [name, INDEX_MAPS.has(name) && entry ? Object.fromEntries(Object.entries(entry).map(([index, kept]) => [to(Number(index)), renamed(kept, to)]).sort((a, b) => Number(a[0]) - Number(b[0]))) : renamed(entry, to, name)]));
 };
 const plain = (index: number) => index;
+/** The slide's place is sent only with a stored order. */
+const withoutPlace = (messages: unknown) => JSON.parse(JSON.stringify(messages, (key, value) => key === "itemPosition" ? undefined : value));
 
 describe("a session without a stored order", () => {
   it("behaves exactly as with the plain order, until the presenter goes back or leaves the final leaderboard", () => {
@@ -82,7 +84,8 @@ describe("a session without a stored order", () => {
         now += Math.floor(next() * 9000);
         const type = (["start", "next", "next", "close", "reveal", "leaderboardShow", "timeout", "open"] as const)[Math.floor(next() * 8)];
         const command = { type, role: "control" } as unknown as Command, left = run(a, bare, command, now), right = run(b, plainOrder, command, now);
-        expect({ seed, step, error: left.error, session: renamed(left.session, plain), messages: left.messages }).toEqual({ seed, step, error: right.error, session: renamed(right.session, plain), messages: right.messages });
+        expect({ seed, step, error: left.error, session: renamed(left.session, plain), messages: withoutPlace(left.messages) }).toEqual({ seed, step, error: right.error, session: renamed(right.session, plain), messages: withoutPlace(right.messages) });
+        expect(JSON.stringify(left.messages)).not.toContain("itemPosition");
         a = left.session; b = right.session; steps++;
       }
     }
