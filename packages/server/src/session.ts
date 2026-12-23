@@ -91,8 +91,9 @@ function restoreSessionValue(value: unknown): unknown {
 export function assertUsedItemsShown(session: Session): void {
   const quiz = session.deckSnapshot;
   if (!quiz?.itemOrder) return;
-  const used = [...(session.releasedQuestionIndexes ?? []), ...(session.revealedQuestionIndexes ?? []), ...(session.resultScope?.releasedQuestionIndexes ?? []),
-    ...[...activeSubmissions(session), ...archivedAttempts(session)].map((entry) => entry.questionIndex),
+  const used = [...(session.releasedQuestionIndexes ?? []), ...(session.revealedQuestionIndexes ?? []), ...(session.resultScope?.releasedQuestionIndexes ?? []), ...(session.resultScope?.scoredQuestionIndexes ?? []),
+    // Every kept answer, whether or not it still counts.
+    ...[...session.submissions, ...archivedAttempts(session).flatMap((attempt) => [attempt, ...attempt.submissions])].map((entry) => entry.questionIndex),
     ...[session.questionTiming, session.questionAttempts, session.liveResultsOverrides, session.hiddenResponses, session.shownResponses].flatMap((map) => Object.keys(map ?? {}).map(Number))];
   // -1 is a session that shows no item yet.
   if (session.currentQuestionIndex !== -1) used.push(session.currentQuestionIndex);
