@@ -154,10 +154,16 @@ describe("a stored session whose order leaves out an item that was used", () => 
   it("is read when it leaves out only an unused one", () => {
     expect(deserializeSession(stored({})).deckSnapshot?.itemOrder).toEqual([1, 0, 3]);
     expect(getScoredQuestionCount(quiz)).toBe(2);
+    expect(deserializeSession(stored({ currentQuestionIndex: -1, releasedQuestionIndexes: undefined })).currentQuestionIndex).toBe(-1);
+    // Without an order nothing is checked, as before.
+    expect(deserializeSession(stored({ deckSnapshot: quizOf([1, 4, 6, 0]), currentQuestionIndex: 9, liveResultsOverrides: { "9": true } })).currentQuestionIndex).toBe(9);
   });
   it.each([["released", { releasedQuestionIndexes: new Set([0, 1, 2]) }], ["revealed", { revealedQuestionIndexes: new Set([2]) }], ["on screen", { currentQuestionIndex: 2 }],
     ["answered", { submissions: [answer] }], ["answered in an earlier attempt", { questionAttempts: { "2": 2 }, attemptArchive: [{ questionIndex: 2, attempt: 1, archivedAt: 2000, submissions: [answer] }] }],
-    ["in the results", { resultScope: { releasedQuestionIndexes: [0, 2], endedAt: 3000 } }]] as [string, unknown][])("is refused when the item was %s", (_, changes) => {
+    ["in the results", { resultScope: { releasedQuestionIndexes: [0, 2], endedAt: 3000 } }], ["timed", { questionTiming: { "2": { startedAt: 1000, deadlineAt: null, restarts: [] } } }],
+    ["asked again", { questionAttempts: { "2": 2 } }], ["given live results", { liveResultsOverrides: { "2": true } }], ["given hidden responses", { hiddenResponses: { "2": ["key-ann"] } }], ["given shown responses", { shownResponses: { "2": ["key-ann"] } }],
+    // Items at the end are dropped from the list itself, so a leftover reference names nothing at all.
+    ["on screen and is gone", { currentQuestionIndex: 4 }], ["released and is gone", { releasedQuestionIndexes: new Set([0, 1, 4]) }], ["answered and is gone", { submissions: [{ ...answer, questionIndex: 4 }] }]] as [string, unknown][])("is refused when the item was %s", (_, changes) => {
     expect(() => deserializeSession(stored(changes as Partial<Session>))).toThrow("The item order leaves out an item that was used.");
   });
   it("shows and takes nothing for it, even in a session that was not read from storage", () => {

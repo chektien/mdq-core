@@ -83,12 +83,20 @@ function restoreSessionValue(value: unknown): unknown {
   return restored;
 }
 
-/** An order may leave out only an item nobody has met. One that leaves out more is damaged, like one that names an item twice. */
-function assertUsedItemsShown(session: Session, quiz: Quiz): void {
-  if (!quiz.itemOrder) return;
-  const used = [session.currentQuestionIndex, ...(session.releasedQuestionIndexes ?? []), ...(session.revealedQuestionIndexes ?? []),
-    ...(session.resultScope?.releasedQuestionIndexes ?? []), ...[...activeSubmissions(session), ...archivedAttempts(session)].map((entry) => entry.questionIndex)];
-  if (used.some((index) => quiz.questions[index] !== undefined && itemPosition(quiz, index) < 0)) throw new RangeError("The item order leaves out an item that was used.");
+/**
+ * An order may leave out only an item nobody has met and nothing is set on. A
+ * session that still names one it leaves out, or one that does not exist, is
+ * damaged. A caller that adds stored answers after deserializeSession checks again.
+ */
+export function assertUsedItemsShown(session: Session): void {
+  const quiz = session.deckSnapshot;
+  if (!quiz?.itemOrder) return;
+  const used = [...(session.releasedQuestionIndexes ?? []), ...(session.revealedQuestionIndexes ?? []), ...(session.resultScope?.releasedQuestionIndexes ?? []),
+    ...[...activeSubmissions(session), ...archivedAttempts(session)].map((entry) => entry.questionIndex),
+    ...[session.questionTiming, session.questionAttempts, session.liveResultsOverrides, session.hiddenResponses, session.shownResponses].flatMap((map) => Object.keys(map ?? {}).map(Number))];
+  // -1 is a session that shows no item yet.
+  if (session.currentQuestionIndex !== -1) used.push(session.currentQuestionIndex);
+  if (used.some((index) => itemPosition(quiz, index) < 0)) throw new RangeError("The item order leaves out an item that was used.");
 }
 
 /** Restore a session previously returned by serializeSession. */
@@ -105,7 +113,7 @@ export function deserializeSession(json: string): Session {
   // A session saved before public keys and labels existed gets them now.
   ensureParticipantIdentity(session);
   normalizeAttemptState(session);
-  if (session.deckSnapshot) assertUsedItemsShown(session, session.deckSnapshot);
+  assertUsedItemsShown(session);
   return session;
 }
 
