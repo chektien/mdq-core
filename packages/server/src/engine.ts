@@ -533,7 +533,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     if (!ordered || session.state !== "QUESTION_CLOSED") return;
     // A record without a clock still remembers that the question was closed.
     session.questionTiming ??= {};
-    const timing = session.questionTiming[String(session.currentQuestionIndex)] ??= timingFor(session, quiz) ?? { startedAt: now, deadlineAt: null, restarts: [] };
+    const timing = session.questionTiming[String(session.currentQuestionIndex)] ??= { startedAt: now, deadlineAt: null, restarts: [] };
     timing.closed = session.closedByTimer ? "timer" : "presenter";
   };
   /** Shows a question again as closed when it was left closed, or its time ran out meanwhile. */
