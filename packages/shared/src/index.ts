@@ -673,28 +673,39 @@ export interface Quiz {
 /** True when `order` names each of `count` items exactly once. */
 export function isItemOrder(order: unknown, count: number): order is number[] {
   return Array.isArray(order) && order.length === count && new Set(order).size === count
-    && order.every((index) => Number.isInteger(index) && index >= 0 && index < count);
+    && Array.from(order).every((index) => Number.isInteger(index) && index >= 0 && index < count);
 }
+
+type OrderedDeck = Pick<Quiz, "questions" | "itemOrder">;
+/** The place of every item, by its index. Kept with its order, which is replaced and never changed in place. */
+const itemPlaces = new WeakMap<readonly number[], number[]>();
 
 /**
  * Item indexes in the order they are shown. A present but damaged order throws:
  * guessing one could show an item, or its answer, too early.
  */
-export function itemOrder(quiz: Pick<Quiz, "questions" | "itemOrder">): number[] {
-  if (quiz.itemOrder === undefined) return quiz.questions.map((_, index) => index);
-  if (!isItemOrder(quiz.itemOrder, quiz.questions.length)) throw new RangeError("Invalid item order.");
-  return quiz.itemOrder;
+export function itemOrder(quiz: OrderedDeck): number[] {
+  const order = quiz.itemOrder;
+  if (order === undefined) return quiz.questions.map((_, index) => index);
+  if (itemPlaces.get(order)?.length === quiz.questions.length) return order;
+  if (!isItemOrder(order, quiz.questions.length)) throw new RangeError("Invalid item order.");
+  const places: number[] = [];
+  order.forEach((index, place) => { places[index] = place; });
+  itemPlaces.set(order, places);
+  return order;
 }
 
 /** Where an item is shown, from 0, or -1 when there is no such item. */
-export function itemPosition(quiz: Pick<Quiz, "questions" | "itemOrder">, index: number): number {
-  return itemOrder(quiz).indexOf(index);
+export function itemPosition(quiz: OrderedDeck, index: number): number {
+  if (quiz.questions[index] === undefined) return -1;
+  return quiz.itemOrder === undefined ? index : itemPlaces.get(itemOrder(quiz))![index];
 }
 
 /** The index of the item `step` places from the one at `index`, or undefined past either end. */
-export function itemBeside(quiz: Pick<Quiz, "questions" | "itemOrder">, index: number, step: 1 | -1): number | undefined {
-  const order = itemOrder(quiz);
-  return order[order.indexOf(index) + step];
+export function itemBeside(quiz: OrderedDeck, index: number, step: 1 | -1): number | undefined {
+  const place = itemPosition(quiz, index) + step;
+  if (place < 0 || place >= quiz.questions.length) return undefined;
+  return quiz.itemOrder === undefined ? place : itemOrder(quiz)[place];
 }
 
 export type SessionMode = "strict" | "open";

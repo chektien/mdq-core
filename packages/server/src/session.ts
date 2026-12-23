@@ -1,6 +1,6 @@
 import { activeSubmission, activeSubmissions, activeSubmissionsFor, activeSubmissionsOf, currentAttempt, normalizeAttemptState } from "./attempts";
 import { availabilityPayload, sessionAvailabilityPhase } from "./availability";
-import { isSlideType, parseDeckPalette } from "@mdq/shared";
+import { isSlideType, itemOrder, parseDeckPalette } from "@mdq/shared";
 import {
   Session,
   SessionState,
@@ -91,6 +91,8 @@ export function deserializeSession(json: string): Session {
   if (session.deckSnapshot) {
     const palette = parseDeckPalette(session.deckSnapshot.palette);
     if (palette) session.deckSnapshot.palette = palette;
+    // A damaged order is refused here, so no reader ever has to guess one.
+    itemOrder(session.deckSnapshot);
   }
   // A session saved before public keys and labels existed gets them now.
   ensureParticipantIdentity(session);

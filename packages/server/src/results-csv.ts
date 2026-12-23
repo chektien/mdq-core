@@ -57,8 +57,8 @@ export function buildResultsCsv(session: Session, quiz: Quiz, options: BuildResu
   const boardMap = new Map(leaderboard.map((entry) => [entry.studentId, entry]));
 
   // Column names number items by their place in the deck, but content-only items have no results.
-  const resultIndexes = itemOrder(quiz).flatMap((index) =>
-    isSlideType(quiz.questions[index].questionType) || (session.policy && !releasedQuestionIndexes(session, quiz).includes(index)) ? [] : [index]);
+  const released = new Set(releasedQuestionIndexes(session, quiz));
+  const resultIndexes = itemOrder(quiz).filter((index) => !isSlideType(quiz.questions[index].questionType) && (!session.policy || released.has(index)));
   const resultIndexSet = new Set(resultIndexes);
 
   const submissionsByStudent = new Map<string, Map<number, Submission>>();
@@ -88,7 +88,8 @@ export function buildResultsCsv(session: Session, quiz: Quiz, options: BuildResu
 
   const metadata = resultMetadata(session, quiz);
   if (metadata) headers.push("results_schema_version", "pacing", "effective_timing", "ranking", "effective_ranking", "released_item_indexes", "scored_item_indexes", "finality", "result_version", "session_ended_at_iso");
-  const positions = (indexes: readonly number[]) => indexes.map((i) => itemPosition(quiz, i)).join("|");
+  const positions = (indexes: readonly number[] = []) => indexes.map((i) => itemPosition(quiz, i)).join("|");
+  const releasedPositions = positions(metadata?.releasedQuestionIndexes), scoredPositions = positions(metadata?.scoredQuestionIndexes);
   for (const i of resultIndexes) {
     const number = itemPosition(quiz, i) + 1;
     headers.push(`q${number}_revealed_at_iso`);
@@ -122,7 +123,7 @@ export function buildResultsCsv(session: Session, quiz: Quiz, options: BuildResu
     ];
 
     if (metadata) row.push(metadata.schemaVersion, metadata.policy.pacing, metadata.policy.effectiveTiming, metadata.policy.ranking, metadata.effectiveRanking,
-      positions(metadata.releasedQuestionIndexes), positions(metadata.scoredQuestionIndexes), metadata.finality, metadata.resultVersion ?? "", toIso(metadata.endedAt));
+      releasedPositions, scoredPositions, metadata.finality, metadata.resultVersion ?? "", toIso(metadata.endedAt));
     for (const i of resultIndexes) {
       const sub = subs.get(i);
       const revealedAtIso = toIso(revealTimestamps.get(i));

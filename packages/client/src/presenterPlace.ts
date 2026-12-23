@@ -12,12 +12,13 @@ export interface PresenterPlace {
 
 /**
  * Where the presenter is in the deck. `order` is the session's stored item order.
- * Without one, an item's index is its place.
+ * Without one, an item's index is its place. An order that does not fit the deck
+ * gives no way forward or back until the page has read the session again.
  */
 export function presenterPlace(order: readonly number[] | undefined, count: number, current: number, seen: readonly number[]): PresenterPlace {
-  const stored = isItemOrder(order, count) ? order : null;
-  const placeOf = (index: number) => stored ? stored.indexOf(index) : index;
-  const itemAt = (place: number): number | null => stored ? stored[place] ?? null : place;
+  if (order !== undefined && !isItemOrder(order, count)) return { isFirst: true, isLast: true, previous: null, next: null, review: [] };
+  const placeOf = (index: number) => order ? order.indexOf(index) : index;
+  const itemAt = (place: number): number | null => order ? order[place] ?? null : place;
   const place = placeOf(current);
   return {
     isFirst: place <= 0,

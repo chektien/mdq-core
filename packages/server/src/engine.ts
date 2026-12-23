@@ -1,6 +1,6 @@
 import { activeSubmission, activeSubmissions, activeSubmissionsBySeat, activeSubmissionsOf, archiveActiveAttempt, currentAttempt, hasAnyAnswers } from "./attempts";
 import { availabilityAlarmMatches, availabilityPayload, nextAvailabilityAlarm, sessionAvailabilityPhase, validateAvailabilityDeadline } from "./availability";
-import { defaultSessionPolicy, effectiveRanking, getSessionScoredQuestionCount, isQuestionReleased, isSelfPaced, publicResultsHidden, releasedQuestionIndexes, scoredCorrectAnswersForSession } from "./policy";
+import { assertOrderedPolicy, defaultSessionPolicy, effectiveRanking, getSessionScoredQuestionCount, isQuestionReleased, isSelfPaced, publicResultsHidden, releasedQuestionIndexes, scoredCorrectAnswersForSession } from "./policy";
 import { isSlideType, itemBeside, itemOrder, itemPosition } from "@mdq/shared";
 import { containsBlockedLanguage, BLOCKED_LANGUAGE_MESSAGE } from "./text-filter";
 import {
@@ -193,9 +193,9 @@ export const timingFor = (session: Session, quiz: Quiz, index = session.currentQ
 export const questionPosition = (quiz: Quiz, questionIndex: number): { questionNumber?: number; questionTotal?: number } => {
   const q = quiz.questions[questionIndex];
   if (!q || isSlideType(getQuestionType(q))) return {};
-  const shown = itemOrder(quiz);
+  const shown = quiz.itemOrder === undefined ? quiz.questions : itemOrder(quiz).map((index) => quiz.questions[index]);
   return {
-    questionNumber: shown.slice(0, itemPosition(quiz, questionIndex) + 1).filter((index) => !isSlideType(getQuestionType(quiz.questions[index]))).length,
+    questionNumber: shown.slice(0, itemPosition(quiz, questionIndex) + 1).filter((item) => !isSlideType(getQuestionType(item))).length,
     questionTotal: quiz.questions.filter((item) => !isSlideType(getQuestionType(item))).length,
   };
 };
@@ -248,6 +248,7 @@ const pollLiveMessages = (session: Session, quiz: Quiz, index: number, now: numb
 /** Audience-safe content; reading/previewing must never release an item. */
 export const publicQuestionPayload = (session: Session, quiz: Quiz, index: number, now: number): QuestionOpenPayload | null => {
   quiz = session.deckSnapshot ?? quiz;
+  assertOrderedPolicy(session, quiz);
   if (sessionAvailabilityPhase(session, now) === "deleted" || !isQuestionReleased(session, index)) return null;
   const q = quiz.questions[index];
   if (!q) return null;
@@ -313,7 +314,7 @@ const revealPayload = (session: Session, quiz: Quiz, view: ResponseView, now = D
     openResponses: isOpenResponseQuestion(q) && view !== "participant" ? responsesFor(getOpenResponses(session, session.currentQuestionIndex), view) : undefined,
   };
 };
-/** One student's own submissions, with option labels turned into option positions. */
+/** One student's own submissions in deck order, with option labels turned into option positions. */
 export const ownAnswers = (session: Session, quiz: Quiz, studentId: string): StudentAnswer[] => activeSubmissionsOf(session, studentId)
   .map((s) => {
     const options = quiz.questions[s.questionIndex]?.options ?? [];
@@ -325,7 +326,7 @@ export const ownAnswers = (session: Session, quiz: Quiz, studentId: string): Stu
       ...(s.responseText ? { responseText: s.responseText } : {}),
     };
   })
-  .sort((a, b) => a.questionIndex - b.questionIndex);
+  .sort((a, b) => itemPosition(quiz, a.questionIndex) - itemPosition(quiz, b.questionIndex));
 /** Safe released-content projection. Adapters authenticate the seat before calling. */
 export function participantStudyItemPayload(session: Session, quiz: Quiz, index: number, studentId: string, now: number): import("@mdq/shared").ParticipantStudyItemPayload | null {
   quiz = session.deckSnapshot ?? quiz;
@@ -526,10 +527,14 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     session.closedByTimer = false;
   };
   // Only a session with a stored item order can return to a question that was left before its reveal.
+  assertOrderedPolicy(session, quiz);
   const ordered = quiz.itemOrder !== undefined && !isSelfPaced(session);
   const leaveClosed = () => {
-    const timing = session.questionTiming?.[String(session.currentQuestionIndex)];
-    if (ordered && session.state === "QUESTION_CLOSED" && timing) timing.closed = session.closedByTimer ? "timer" : "presenter";
+    if (!ordered || session.state !== "QUESTION_CLOSED") return;
+    // A record without a clock still remembers that the question was closed.
+    session.questionTiming ??= {};
+    const timing = session.questionTiming[String(session.currentQuestionIndex)] ??= timingFor(session, quiz) ?? { startedAt: now, deadlineAt: null, restarts: [] };
+    timing.closed = session.closedByTimer ? "timer" : "presenter";
   };
   /** Shows a question again as closed when it was left closed, or its time ran out meanwhile. */
   const arriveClosed = (): boolean => {
@@ -539,7 +544,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     preserveOpening();
     session.state = "QUESTION_CLOSED";
     session.closedByTimer = timing.closed !== "presenter";
-    openContext(); emitClosed();
+    openContext(); emitClosed(); emitCount();
     return true;
   };
   const emitClosed = () => {
@@ -768,13 +773,15 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       break;
     case "leaderboardShow":
       if (isSelfPaced(session)) { emitLeaderboard(); break; }
-      if (session.state === "QUESTION_CLOSED") transition(session, "REVEAL");
+      // An ordered session reveals an answer only through Reveal.
+      if (session.state === "QUESTION_CLOSED" && !ordered) transition(session, "REVEAL");
       transition(session, "LEADERBOARD");
       review();
       emitLeaderboard(); state(false);
       break;
     case "leaderboardHide":
       if (isSelfPaced(session)) break;
+      if (ordered && session.state !== "LEADERBOARD") throw new EngineCommandError("The leaderboard is not showing.");
       // An item can be added before the last one while its leaderboard shows, so an ordered session can always go back to it.
       if (!ordered && itemBeside(quiz, session.currentQuestionIndex, 1) === undefined) break;
       transition(session, "REVEAL");

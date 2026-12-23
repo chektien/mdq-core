@@ -195,6 +195,7 @@ describe("blocked presenter navigation reasons", () => {
     ["leaderboard Next", "next", { state: "LEADERBOARD" }, "Press Back to Quiz to continue."],
     ["leaderboard Previous", "previous", { state: "LEADERBOARD" }, "Press Back to Quiz to continue."],
     ["final leaderboard", "next", { state: "LEADERBOARD", isLast: true }, "Press Review Final to review the final question."],
+    ["final leaderboard that goes back to the deck", "previous", { state: "LEADERBOARD", isLast: true, reviewsFinal: false }, "Press Back to Quiz to continue."],
     ["review opened from final leaderboard", "next", { state: "LEADERBOARD", isReviewing: true, isLast: true }, "Press Back to Live to return to the leaderboard."],
     ["first slide", "previous", { state: "QUESTION_OPEN", liveIsSlide: true, isFirst: true }, "This is the first slide."],
     ["first question", "previous", { isFirst: true }, "This is the first question."],

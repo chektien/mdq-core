@@ -1259,6 +1259,7 @@ function LiveView({
     state, selfPaced, liveIsSlide, isReviewing, loading, waitingReason,
     isFirst: isReviewing ? currentReviewListIndex <= 0 : place.isFirst,
     isLast: isReviewing ? currentReviewListIndex >= availableReviewIndices.length - 1 : isFinalQuestion,
+    reviewsFinal,
     revealActionLabel: liveRevealActionLabel,
   });
 

@@ -7,9 +7,17 @@ export const defaultSessionPolicy = (): SessionPolicy => ({ schemaVersion: 2,
 /** Missing policy is a legacy record, not a new default or invented release history. */
 export const sessionPolicy = (session: Session): SessionPolicy | null => session.policy ?? null;
 export const isSelfPaced = (session: Session): boolean => session.policy?.pacing === "self-paced";
+/**
+ * An order needs a policy. A session without one releases every index up to the current
+ * one, which says nothing about what was shown once items have moved.
+ */
+export function assertOrderedPolicy(session: Session, quiz: Quiz): void {
+  if (!session.policy && quiz.itemOrder !== undefined) throw new RangeError("A stored item order needs a session policy.");
+}
 /** Item indexes in the order they are shown. Result scope only: legacy grading deliberately retains its historical whole deck scope. */
 export function releasedQuestionIndexes(session: Session, quiz: Quiz): number[] {
   quiz = session.deckSnapshot ?? quiz;
+  assertOrderedPolicy(session, quiz);
   if (!session.policy) return itemOrder(quiz);
   const released = new Set(session.resultScope?.releasedQuestionIndexes ?? session.releasedQuestionIndexes ?? []);
   return itemOrder(quiz).filter((i) => released.has(i));

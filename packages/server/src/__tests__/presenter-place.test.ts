@@ -22,7 +22,7 @@ describe("presenter place", () => {
     expect(presenterPlace(order, 4, 1, [0, 1, 3])).toEqual({ isFirst: false, isLast: true, previous: 2, next: null, review: [3, 0, 1] });
   });
 
-  it.each([[[0, 1]], [[0, 1, 1]], [[0, 1, 5]]])("does not use an order %j that does not fit the item count", (order) => {
-    expect(presenterPlace(order, 3, 1, [])).toMatchObject({ isFirst: false, isLast: false, previous: 0, next: 2 });
+  it.each([[[0, 1]], [[0, 1, 1]], [[0, 1, 5]]])("offers no way on with an order %j that does not fit the deck", (order) => {
+    expect(presenterPlace(order, 3, 1, [0, 1])).toEqual({ isFirst: true, isLast: true, previous: null, next: null, review: [] });
   });
 });
