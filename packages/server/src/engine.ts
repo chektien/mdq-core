@@ -128,8 +128,8 @@ export interface EngineOptions {
   /** Returns true to reject text. Omit for the built-in matcher, or use false to disable filtering. */
   openResponseFilter?: ((text: string) => boolean) | false;
   /**
-   * For a host that may give the running session an item order later: note how a closed question was left when the
-   * presenter goes back before its reveal, so it is still closed once the order exists. Nothing else changes.
+   * Keeps a question closed that the presenter left before its reveal, or whose time ran out meanwhile, when they come
+   * back to it. Without this it opens to answers again. A session with an item order always keeps it closed.
    */
   rememberClosed?: boolean;
 }
@@ -554,8 +554,9 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
   // Only a session with a stored item order can return to a question that was left before its reveal.
   assertOrderedPolicy(session, quiz);
   const ordered = quiz.itemOrder !== undefined && !isSelfPaced(session);
+  const keepsClosed = ordered || options.rememberClosed === true && !isSelfPaced(session);
   const leaveClosed = () => {
-    if (!(ordered || options.rememberClosed && !isSelfPaced(session)) || session.state !== "QUESTION_CLOSED") return;
+    if (!keepsClosed || session.state !== "QUESTION_CLOSED") return;
     // A record without a clock still remembers that the question was closed.
     session.questionTiming ??= {};
     const timing = session.questionTiming[String(session.currentQuestionIndex)] ??= { startedAt: now, deadlineAt: null, restarts: [] };
@@ -564,7 +565,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
   /** Shows a question again as closed when it was left closed, or its time ran out meanwhile. */
   const arriveClosed = (): boolean => {
     const index = session.currentQuestionIndex, timing = session.questionTiming?.[String(index)];
-    if (!ordered || !timing || isSlideType(getQuestionType(questionAt(session, quiz))) || session.revealedQuestionIndexes?.has(index)
+    if (!keepsClosed || !timing || isSlideType(getQuestionType(questionAt(session, quiz))) || session.revealedQuestionIndexes?.has(index)
       || !(timing.closed || (timing.deadlineAt !== null && now >= timing.deadlineAt))) return false;
     preserveOpening(true);
     session.state = "QUESTION_CLOSED";
