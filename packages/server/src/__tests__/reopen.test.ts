@@ -70,6 +70,21 @@ describe("opening a closed question again", () => {
 });
 
 describe("a question with a time limit longer than a Node timer", () => {
+  it("waits again when the clock was set back or the last wait ended early, and closes only when it is due", () => {
+    jest.useFakeTimers({ now: 1_000_000 });
+    const room = { emit: () => true }, io = { to: () => room } as unknown as Server;
+    try {
+      const quiz = quizOf(question(0, 100)), started = apply(sessionOf("presenter-paced"), quiz, { type: "start" }, Date.now()), session = started.session;
+      const spy = jest.spyOn(global, "setTimeout"), waits = () => spy.mock.calls.map(([, delay]) => delay);
+      startQuestionTimer(io, session, session.sessionId, 100, started.nextDeadline);
+      jest.setSystemTime(1_040_000); (spy.mock.calls[0][0] as () => void)();
+      expect(session.state).toBe("QUESTION_OPEN"); expect(waits()).toEqual([100_000, 60_000]);
+      jest.setSystemTime(1_099_999); (spy.mock.calls[1][0] as () => void)();
+      expect(session.state).toBe("QUESTION_OPEN"); expect(waits()).toEqual([100_000, 60_000, 1]);
+      jest.setSystemTime(1_100_000); (spy.mock.calls[2][0] as () => void)();
+      expect(session).toMatchObject({ state: "QUESTION_CLOSED", closedByTimer: true });
+    } finally { clearSessionTimers("session"); jest.restoreAllMocks(); jest.useRealTimers(); }
+  });
   it("stays open, waits in turns and closes when it is due", () => {
     jest.useFakeTimers({ now: 1_000_000 });
     const sent: string[] = [], room = { emit: (event: string) => { sent.push(event); return true; } }, io = { to: () => room } as unknown as Server;

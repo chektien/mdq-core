@@ -84,6 +84,46 @@ describe("open response moderation", () => {
     const other = step({ type: "answerSubmit", studentId: IDS[1], payload: { questionIndex: 1, responseText: "Not what was shown" } }, 4100);
     expect(JSON.stringify(to(other, "display", SocketEvents.ANSWER_COUNT))).not.toContain("Not what was shown");
   });
+  it("shows only the words the presenter read: a late Show is refused, a late Show all leaves the edit and the new answer hidden", () => {
+    const shown = (messages: EngineMessage[]) => texts((to(messages, "display", SocketEvents.ANSWER_COUNT).at(-1)!.payload as AnswerCountPayload).openResponses);
+    const write = (id: string, responseText: string): Command => ({ type: "answerSubmit", studentId: id, payload: { questionIndex: 1, responseText } });
+    const { keys, step } = openSession(true), read = Object.fromEntries(keys.map((key, i) => [key, TEXTS[i]]));
+    // Two presenters read the same answer. The first shows it, its author rewrites it, and only then the second one's Show arrives.
+    const show = { ...hide(1, keys[0], false), reviewed: TEXTS[0] } as Command;
+    expect(shown(step(show))).toEqual([TEXTS[0]]);
+    step(write(IDS[0], "Swapped in"));
+    expect(() => step(show)).toThrow(EngineCommandError); expect(() => step(show)).toThrow("changed after you read it");
+    step({ type: "join", socketId: "late", newToken: "late", payload: { studentId: "late-1" } }); step(write("late-1", "Sent a moment ago"));
+    const all = (reviewed?: Record<string, string>): Command => ({ type: "responsesVisibility", role: "control", questionIndex: 1, hidden: false, reviewed });
+    const bulk = step(all(read));
+    expect(shown(bulk)).toEqual([TEXTS[1], TEXTS[2]].sort());
+    expect(JSON.stringify(to(bulk, "display", SocketEvents.ANSWER_COUNT))).not.toMatch(/Swapped in|Sent a moment ago/);
+    // Showing none that were read changes nothing, and what is shown stays shown.
+    expect(shown(step(all({})))).toEqual([TEXTS[1], TEXTS[2]].sort());
+    // Read as they are now, they show. Hiding never waits for a reading.
+    expect(shown(step({ ...hide(1, keys[0], false), reviewed: "Swapped in" } as Command))).toEqual(["Swapped in", TEXTS[1], TEXTS[2]].sort());
+    expect(shown(step({ ...hide(1, keys[0]), reviewed: "Anything" } as Command))).toEqual([TEXTS[1], TEXTS[2]].sort());
+    // A page from before this names no words.
+    expect(shown(step(all()))).toHaveLength(4);
+  });
+  it("asks again in a session from before default-hidden once the presenter has hidden and shown that response, through a restore and Open Again", () => {
+    for (const bulk of [false, true]) {
+      const { session, keys } = openSession();
+      const run = (from: Session, commands: Command[]) => commands.reduce((now, command, i) => apply(now, quiz, command, 6000 + i).session, from);
+      const show: Command = bulk ? { type: "responsesVisibility", role: "control", questionIndex: 1, hidden: false } : hide(1, keys[0], false);
+      const chosen = run(session, [hide(1, keys[0]), show, { type: "close" }]);
+      expect(getOpenResponses(chosen, 1).some((entry) => entry.hidden)).toBe(false);
+      const edited = run(deserializeSession(serializeSession(chosen)), [{ type: "reopen", role: "control" },
+        ...[0, 1].map((i): Command => ({ type: "answerSubmit", studentId: IDS[i], payload: { questionIndex: 1, responseText: `Rewritten ${i}` } }))]);
+      // The one that was hidden and shown waits for the presenter. One nobody ever hid shows, as every answer does in such a session.
+      expect(getOpenResponses(edited, 1).filter((entry) => entry.hidden).map((entry) => entry.responseText)).toEqual(["Rewritten 0"]);
+      const revealed = apply(run(edited, [{ type: "close" }]), quiz, { type: "reveal" }, 9000).messages;
+      const display = JSON.stringify(to(revealed, "display", SocketEvents.RESULTS_REVEAL));
+      expect(display).not.toContain("Rewritten 0"); expect(display).toContain("Rewritten 1");
+      // Hidden again on purpose, it leaves no trace of the earlier choice.
+      expect(run(chosen, [hide(1, keys[0])]).shownResponses).toBeUndefined();
+    }
+  });
   it("keeps a session from before default-hidden on its reveal-only boundary: no text on the projector while open", () => {
     for (const flag of [undefined, false]) {
       const { step } = openSession(flag);

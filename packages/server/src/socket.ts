@@ -191,7 +191,7 @@ export function startQuestionTimer(io: Server, session: Session, sessionId: stri
     // A caller-supplied time limit has no engine deadline, so the adapter closes the item it has confirmed is current.
     const result = nextDeadline == null
       ? apply(session, quiz, { type: "close" }, Date.now())
-      : apply(session, quiz, { type: "timeout", deadline: due, questionIndex: timedIndex, startedAt: timedStart, restartCount }, Math.max(Date.now(), due));
+      : apply(session, quiz, { type: "timeout", deadline: due, questionIndex: timedIndex, startedAt: timedStart, restartCount }, Date.now());
     Object.assign(session, result.session);
     emitMessages(io, sessionId, result.messages);
   };
@@ -201,7 +201,8 @@ export function startQuestionTimer(io: Server, session: Session, sessionId: stri
     const left = due - Date.now();
     timer = setTimeout(() => {
       if (sessionTimers.get(sessionId) !== timer || !isCurrent()) { if (sessionTimers.get(sessionId) === timer) clearSessionTimers(sessionId); return; }
-      if (left > MAX_TIMER_MS) { arm(); return; }
+      // A wait that ends early, or a clock set back, leaves time to go.
+      if (Date.now() < due) { arm(); return; }
       clearSessionTimers(sessionId);
       close();
     }, Math.min(MAX_TIMER_MS, Math.max(0, left)));

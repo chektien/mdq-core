@@ -96,8 +96,8 @@ export type Command =
    */
   | { type: "answerSubmit"; studentId?: string; sessionToken?: string; contentVersion?: number; payload: AnswerSubmitPayload }
   /** Hide or show one open response on the projector. `role` is who is asking; only `control` may. */
-  | { type: "responseVisibility"; role: SocketRole; questionIndex: number; publicKey: string; hidden: boolean }
-  | { type: "responsesVisibility"; role: SocketRole; questionIndex: number; hidden: boolean }
+  | { type: "responseVisibility"; role: SocketRole; questionIndex: number; publicKey: string; hidden: boolean; reviewed?: string }
+  | { type: "responsesVisibility"; role: SocketRole; questionIndex: number; hidden: boolean; reviewed?: Record<string, string> }
   /** A session-only poll override. Public hiding keeps the presenter's private counts. */
   | { type: "liveResults"; role: SocketRole; questionIndex: number; visible: boolean }
   /** Free one participant's seat so the next join with that ID (or name) takes it over. `role` is who is asking; only `control` may. */
@@ -291,6 +291,13 @@ const questionPayload = (session: Session, quiz: Quiz, now: number) => publicQue
  * names and a hidden flag. The projector gets labels only, and only the
  * responses that are not hidden. Phones get none.
  */
+/** Put these responses to one question in the hidden or shown record, or take them out. */
+function markResponses(session: Session, record: "hiddenResponses" | "shownResponses", question: string, keys: string[], include: boolean): void {
+  const others = (session[record]?.[question] ?? []).filter((key) => !keys.includes(key)), all = include ? [...others, ...keys] : others;
+  const next = { ...session[record] };
+  if (all.length) next[question] = all; else delete next[question];
+  session[record] = Object.keys(next).length ? next : undefined;
+}
 export const responsesFor = (responses: OpenResponseEntry[], view: ResponseView): OpenResponseEntry[] => {
   if (view === "control") return responses;
   if (view === "participant") return [];
@@ -944,11 +951,11 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
         if (contentVersion === undefined) delete replacement.contentVersion;
         session.submissions[existingIndex] = replacement;
         // The presenter chose to show the text as it was. Other words need a choice of their own.
-        const shown = session.shownResponses?.[String(payload.questionIndex)];
-        if (seat && existing.responseText !== submission.responseText && shown?.includes(seat.publicKey)) {
-          const left = shown.filter((key) => key !== seat.publicKey), next = { ...session.shownResponses };
-          if (left.length) next[String(payload.questionIndex)] = left; else delete next[String(payload.questionIndex)];
-          session.shownResponses = Object.keys(next).length ? next : undefined;
+        const at = String(payload.questionIndex);
+        if (seat && existing.responseText !== submission.responseText && session.shownResponses?.[at]?.includes(seat.publicKey)) {
+          markResponses(session, "shownResponses", at, [seat.publicKey], false);
+          // Where responses show unless hidden, only one the presenter had hidden and then shown is recorded as shown.
+          if (session.openResponsesHiddenByDefault !== true) markResponses(session, "hiddenResponses", at, [seat.publicKey], true);
         }
       }
       else session.submissions.push(submission);
@@ -980,15 +987,17 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       const responses = getOpenResponses(session, questionIndex);
       if (command.type === "responsesVisibility" && questionIndex !== session.currentQuestionIndex) throw new EngineCommandError("Only the current item's responses can be changed together.");
       if (command.type === "responseVisibility" && !responses.some((r) => r.publicKey === command.publicKey)) throw new EngineCommandError("That response was not found.");
-      const affected = new Set(command.type === "responseVisibility" ? [command.publicKey] : responses.map((r) => r.publicKey));
-      const map = session.openResponsesHiddenByDefault === true ? "shownResponses" : "hiddenResponses";
-      const key = String(questionIndex);
-      const others = (session[map]?.[key] ?? []).filter((k) => !affected.has(k));
-      const include = map === "shownResponses" ? !hidden : hidden;
-      const keys = include ? [...others, ...affected] : others;
-      const next = { ...session[map] };
-      if (keys.length) next[key] = keys; else delete next[key];
-      session[map] = Object.keys(next).length ? next : undefined;
+      // Only words the presenter read are shown. A page from before this sends no words and shows what is there.
+      const unread = (r: OpenResponseEntry) => !hidden && command.reviewed !== undefined
+        && (command.type === "responseVisibility" ? command.reviewed : command.reviewed[r.publicKey]) !== r.responseText;
+      const chosen = command.type === "responseVisibility" ? responses.filter((r) => r.publicKey === command.publicKey) : responses;
+      if (command.type === "responseVisibility" && chosen.some(unread)) throw new EngineCommandError("This answer changed after you read it. Read it again, then show it.");
+      const affected = chosen.filter((r) => !unread(r)), key = String(questionIndex), keysOf = (rows: OpenResponseEntry[]) => rows.map((r) => r.publicKey);
+      if (session.openResponsesHiddenByDefault === true) markResponses(session, "shownResponses", key, keysOf(affected), !hidden);
+      else {
+        markResponses(session, "shownResponses", key, keysOf(hidden ? affected : affected.filter((r) => r.hidden)), !hidden);
+        markResponses(session, "hiddenResponses", key, keysOf(affected), hidden);
+      }
       if (questionIndex === session.currentQuestionIndex && ["QUESTION_OPEN", "QUESTION_CLOSED", "REVEAL"].includes(session.state)) {
         emitCount();
         if (session.state === "REVEAL") {

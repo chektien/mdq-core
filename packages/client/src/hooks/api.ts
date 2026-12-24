@@ -7,6 +7,7 @@ import type {
   AccessInfo,
   DeckPalette,
   DeckTheme,
+  OpenResponseEntry,
   PresenterNotesResponse,
   QuestionOpenPayload,
   QuestionType,
@@ -309,13 +310,13 @@ export async function endSession(sessionId: string) {
   return sessionAction(sessionId, "END");
 }
 
-/** Hide one open response from the projector, or show it again. */
-export async function setResponseHidden(sessionId: string, questionIndex: number, publicKey: string, hidden: boolean): Promise<void> {
+/** Hide one open response from the projector, or show the words the presenter read. */
+export async function setResponseHidden(sessionId: string, questionIndex: number, response: OpenResponseEntry, hidden: boolean): Promise<void> {
   const res = await fetchWithTimeout(apiPath(API.SESSION_RESPONSE_VISIBILITY, { id: sessionId }), {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ questionIndex, publicKey, hidden }),
+    body: JSON.stringify({ questionIndex, publicKey: response.publicKey, hidden, ...(hidden ? {} : { reviewed: response.responseText }) }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -323,13 +324,13 @@ export async function setResponseHidden(sessionId: string, questionIndex: number
   }
 }
 
-/** Show or hide all responses already submitted to the current item. */
-export async function setAllResponsesHidden(sessionId: string, questionIndex: number, hidden: boolean): Promise<void> {
+/** Hide all responses to the current item, or show the ones on the presenter's page, in the words read there. */
+export async function setAllResponsesHidden(sessionId: string, questionIndex: number, hidden: boolean, responses: OpenResponseEntry[]): Promise<void> {
   const res = await fetchWithTimeout(apiPath(API.SESSION_RESPONSES_VISIBILITY, { id: sessionId }), {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ questionIndex, hidden }),
+    body: JSON.stringify({ questionIndex, hidden, ...(hidden ? {} : { reviewed: Object.fromEntries(responses.filter((response) => response.hidden).map((response) => [response.publicKey, response.responseText])) }) }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));

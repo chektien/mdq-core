@@ -141,6 +141,8 @@ const MAX_PUBLIC_KEY_LENGTH = 128;
 export function createApp(quizDirOrOpts?: string | AppOptions) {
   const app = express();
   app.use(cors());
+  // Show all carries the words the presenter read, up to 1,000 characters from everyone in the room.
+  app.use(API.SESSION_RESPONSES_VISIBILITY, express.json({ limit: "4mb" }));
   app.use(express.json());
   /**
    * True only for a request that proved it is the instructor: a login is
@@ -921,12 +923,12 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
     withSession(req, res, (session) => {
       const quiz = getQuizForSession(session);
       if (!quiz) return res.status(500).json({ error: "Quiz data not found" });
-      const { questionIndex, publicKey, hidden } = (req.body ?? {}) as Partial<ResponseVisibilityRequest>;
-      if (!Number.isInteger(questionIndex) || typeof publicKey !== "string" || !publicKey || typeof hidden !== "boolean") {
+      const { questionIndex, publicKey, hidden, reviewed } = (req.body ?? {}) as Partial<ResponseVisibilityRequest>;
+      if (!Number.isInteger(questionIndex) || typeof publicKey !== "string" || !publicKey || typeof hidden !== "boolean" || (reviewed !== undefined && typeof reviewed !== "string")) {
         return res.status(400).json({ error: "Send questionIndex, publicKey and hidden." });
       }
       try {
-        const result = apply(session, quiz, { type: "responseVisibility", role: "control", questionIndex: questionIndex as number, publicKey, hidden }, Date.now());
+        const result = apply(session, quiz, { type: "responseVisibility", role: "control", questionIndex: questionIndex as number, publicKey, hidden, reviewed }, Date.now());
         Object.assign(session, result.session);
         storeSession(session);
         onMessages?.(session, req.params.id, result);
@@ -944,10 +946,10 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
     withSession(req, res, (session) => {
       const quiz = getQuizForSession(session);
       if (!quiz) return res.status(500).json({ error: "Quiz data not found" });
-      const { questionIndex, hidden } = (req.body ?? {}) as Partial<ResponsesVisibilityRequest>;
-      if (!Number.isInteger(questionIndex) || typeof hidden !== "boolean") return res.status(400).json({ error: "Send questionIndex and hidden." });
+      const { questionIndex, hidden, reviewed } = (req.body ?? {}) as Partial<ResponsesVisibilityRequest>;
+      if (!Number.isInteger(questionIndex) || typeof hidden !== "boolean" || (reviewed !== undefined && (typeof reviewed !== "object" || reviewed === null || Array.isArray(reviewed)))) return res.status(400).json({ error: "Send questionIndex and hidden." });
       try {
-        const result = apply(session, quiz, { type: "responsesVisibility", role: "control", questionIndex: questionIndex as number, hidden }, Date.now());
+        const result = apply(session, quiz, { type: "responsesVisibility", role: "control", questionIndex: questionIndex as number, hidden, reviewed }, Date.now());
         Object.assign(session, result.session);
         storeSession(session);
         onMessages?.(session, req.params.id, result);

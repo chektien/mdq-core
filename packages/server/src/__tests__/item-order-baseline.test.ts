@@ -10,8 +10,8 @@ import { deserializeSession, serializeSession } from "../session";
  * state, messages, errors, deadlines, payloads or files. A deliberate change to any of those needs new digests.
  */
 const DIGESTS = {
-  "presenter-paced": "c491d185f28c0a02d3b32f7921568e7d8185791bc1949437f35876f95d4d0b90",
-  "self-paced": "26c9791a81b36ee576ba330639941d8c509c92f2ad5948eeae2699d72abac74d",
+  "presenter-paced": "c023367d2fde5dc11fd9a3ef5d9a2bad2b7b27957b43ce199292192d8d5e9ccc",
+  "self-paced": "17f3f0d56253a21d2021a6e163985f21e342478a9a8998544a445d1e3b4cb729",
   legacy: "7077acf40eff676a6231d654a0987220c5ce871313e68ee461d1b4b29d2054b4",
 };
 
@@ -26,6 +26,13 @@ const TYPE_LIST = ["start", "next", "next", "next", "previous", "previous", "ope
   "timeout", "restartCountdown", "rerun", "liveResults", "answerSubmit", "answerSubmit", "answerSubmit", "join", "disconnect", "snapshot", "broadcastOpen",
   "broadcastReveal", "broadcastLeaderboard", "participants", "responseVisibility", "responsesVisibility", "releaseSeat", "joinLock", "configureAvailability", "expireAvailability", "tick"] as const;
 
+/**
+ * A session that shows responses unless hidden now also records the ones the presenter hid and then showed. That record alone is
+ * left out here, and the digests above are the ones this file gives with the engine from before it. Storage spells out a missing
+ * value, so leaving it out of an archived attempt changed two of the three.
+ */
+const asBefore = (session: Session): string => serializeSession(session.openResponsesHiddenByDefault === true ? session : { ...session, shownResponses: undefined,
+  ...(session.attemptArchive ? { attemptArchive: session.attemptArchive.map((entry) => ({ ...entry, shownResponses: undefined })) } : {}) });
 const digest = (pacing: keyof typeof DIGESTS): { digest: string; accepted: number } => {
   const hash = createHash("sha256");
   let accepted = 0;
@@ -44,7 +51,7 @@ const digest = (pacing: keyof typeof DIGESTS): { digest: string; accepted: numbe
         session = result.session; accepted++;
         hash.update(JSON.stringify([command.type, result.messages, result.nextDeadline, result.nextAlarm]));
       } catch (error) { hash.update(`${command.type} ${(error as Error).message}`); }
-      hash.update(serializeSession(session));
+      hash.update(asBefore(session));
     };
     const join = (name: string) => play({ type: "join", payload: { studentId: name, displayName: name }, socketId: `socket-${name}`, newToken: `token-${name}`, newPublicKey: `key-${name}` });
     if (pacing !== "legacy" && seed % 5 === 0) play({ type: "configurePolicy", role: "control", pacing, ranking: "correctness" });

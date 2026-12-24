@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import fs from "fs";
 import path from "path";
 
@@ -43,6 +44,22 @@ describe("open response moderation in the client", () => {
     expect(list).toContain("New responses start hidden.");
     expect(instructor).toContain("onSetAllHidden: setAllHidden");
     expect(projector).not.toContain("onSetAllHidden");
+  });
+
+  it("sends the words on the presenter's page with every Show, one or all", async () => {
+    const sent: Record<string, unknown>[] = [], fetched = global.fetch, page = global as unknown as { window?: unknown }, before = page.window;
+    page.window = { setTimeout, clearTimeout };
+    global.fetch = (async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return new Response("{}", { status: 200 }); }) as typeof fetch;
+    try {
+      const { setResponseHidden, setAllResponsesHidden } = await import("../../../client/src/hooks/api");
+      const row = (publicKey: string, responseText: string, hidden: boolean) => ({ publicKey, label: publicKey, responseText, submittedAt: 1, hidden });
+      const rows = [row("a", "First", true), row("b", "Second", false), row("c", "Third", true)];
+      await setResponseHidden("room", 2, rows[0], false); await setResponseHidden("room", 2, rows[1], true);
+      await setAllResponsesHidden("room", 2, false, rows); await setAllResponsesHidden("room", 2, true, rows);
+      expect(sent).toEqual([{ questionIndex: 2, publicKey: "a", hidden: false, reviewed: "First" }, { questionIndex: 2, publicKey: "b", hidden: true },
+        { questionIndex: 2, hidden: false, reviewed: { a: "First", c: "Third" } }, { questionIndex: 2, hidden: true }]);
+    } finally { global.fetch = fetched; page.window = before; }
+    expect(list).toContain("onSetAllHidden(false, responses)");
   });
 
   it("links to the results download from the ended screen and the live controls", () => {

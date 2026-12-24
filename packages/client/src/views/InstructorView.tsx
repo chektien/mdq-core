@@ -1138,16 +1138,16 @@ function LiveView({
     if (!displayQuestion) return;
     setModerationNotice(null);
     try {
-      await setResponseHidden(sessionId, displayQuestion.questionIndex, response.publicKey, hidden);
+      await setResponseHidden(sessionId, displayQuestion.questionIndex, response, hidden);
     } catch (e) {
       setModerationNotice(e instanceof Error ? e.message : "That did not work. Please try again.");
     }
   }, [displayQuestion, sessionId]);
-  const setAllHidden = useCallback(async (hidden: boolean) => {
+  const setAllHidden = useCallback(async (hidden: boolean, responses: OpenResponseEntry[]) => {
     if (!displayQuestion) return;
     setModerationNotice(null);
     try {
-      await setAllResponsesHidden(sessionId, displayQuestion.questionIndex, hidden);
+      await setAllResponsesHidden(sessionId, displayQuestion.questionIndex, hidden, responses);
     } catch (e) {
       setModerationNotice(e instanceof Error ? e.message : "That did not work. Please try again.");
     }

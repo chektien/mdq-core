@@ -320,12 +320,16 @@ export interface ResponseVisibilityRequest {
   /** The `publicKey` of the response, as the instructor's payloads carry it. */
   publicKey: string;
   hidden: boolean;
+  /** The words the presenter read before showing it. Other words are refused, so an edit on its way is not shown unseen. */
+  reviewed?: string;
 }
 
 /** Show or hide all existing responses to the current item. Future responses keep the session default. */
 export interface ResponsesVisibilityRequest {
   questionIndex: number;
   hidden: boolean;
+  /** The words the presenter read, by `publicKey`, before showing them. A new or edited response stays as it was. */
+  reviewed?: Record<string, string>;
 }
 
 /** A session-only presenter override for a poll's live results. */

@@ -24,7 +24,7 @@ export default function OpenResponseList({
   emptyLabel?: string;
   showStudentIds?: boolean;
   onToggleHidden?: (response: OpenResponseEntry, hidden: boolean) => void;
-  onSetAllHidden?: (hidden: boolean) => void;
+  onSetAllHidden?: (hidden: boolean, responses: OpenResponseEntry[]) => void;
   hiddenByDefault?: boolean;
   /** All submitted responses, including ones omitted from a display payload. */
   total?: number;
@@ -58,8 +58,8 @@ export default function OpenResponseList({
       )}
       {onSetAllHidden && (
         <div className="mb-3 flex flex-wrap gap-2">
-          <button type="button" className="open-response-toggle" disabled={total === 0} onClick={() => onSetAllHidden(false)}>Show all</button>
-          <button type="button" className="open-response-toggle" disabled={total === 0} onClick={() => onSetAllHidden(true)}>Hide all</button>
+          <button type="button" className="open-response-toggle" disabled={total === 0} onClick={() => onSetAllHidden(false, responses)}>Show all</button>
+          <button type="button" className="open-response-toggle" disabled={total === 0} onClick={() => onSetAllHidden(true, responses)}>Hide all</button>
         </div>
       )}
       {notice && <p role="alert" className="open-response-notice mb-3 text-sm">{notice}</p>}
