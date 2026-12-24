@@ -541,6 +541,7 @@ export const API = {
   SESSION_PREV: "/api/session/:id/prev",
   SESSION_NEXT: "/api/session/:id/next",
   SESSION_CLOSE: "/api/session/:id/close",
+  SESSION_REOPEN: "/api/session/:id/reopen",
   SESSION_RESTART_COUNTDOWN: "/api/session/:id/restart-countdown",
   SESSION_REVEAL: "/api/session/:id/reveal",
   SESSION_END: "/api/session/:id/end",
@@ -850,7 +851,8 @@ export interface SessionAvailabilityAlarm {
 }
 export const DEFAULT_SESSION_AVAILABILITY_MS = 4 * 60 * 60 * 1000;
 export const SESSION_RECOVERY_MS = 7 * 24 * 60 * 60 * 1000;
-export const MAX_SESSION_AVAILABILITY_MS = SESSION_RECOVERY_MS;
+/** The longest a session may stay open, counted from its start or from an extension. */
+export const MAX_SESSION_AVAILABILITY_MS = 90 * 24 * 60 * 60 * 1000;
 
 export interface Session {
   /** Adapter-owned retention durations. Never accepted from participant commands.

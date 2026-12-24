@@ -293,6 +293,10 @@ export async function closeQuestion(sessionId: string, opening?: { questionIndex
   return sessionAction(sessionId, "CLOSE", opening);
 }
 
+export async function reopenQuestion(sessionId: string, opening?: { questionIndex: number; startedAt: number }) {
+  return sessionAction(sessionId, "REOPEN", opening);
+}
+
 export async function restartCountdown(sessionId: string) {
   return sessionAction(sessionId, "RESTART_COUNTDOWN");
 }

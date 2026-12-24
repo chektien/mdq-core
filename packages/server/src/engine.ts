@@ -83,6 +83,11 @@ export type Command =
   | { type: "rerun"; role: SocketRole; questionIndex: number; archived?: Question }
   /** Identify the opening so delayed close requests cannot close another item. */
   | { type: "close"; questionIndex?: number; startedAt?: number }
+  /**
+   * Open the closed current question to answers again, before its reveal. Answers already given stay as they are. A timed
+   * question gets its full time again, and the session ranks by correctness, as after a restarted countdown.
+   */
+  | { type: "reopen"; role: SocketRole; questionIndex?: number; startedAt?: number }
   | { type: "join"; payload: StudentJoinPayload; socketId: string; newToken: string; newPublicKey?: string }
   /**
    * `sessionToken` is the token the answering connection joined with. When it is given and is no longer
@@ -577,10 +582,10 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     emit(SocketEvents.QUESTION_CLOSE, closePayload(session)); state();
     emit(SocketEvents.RESULTS_DISTRIBUTION, { questionIndex: session.currentQuestionIndex, distribution: getDistribution(session, session.currentQuestionIndex) }, publicResultsHidden(session, now) ? "control" : "staff");
   };
-  if (session.resultScope && ["configurePolicy", "start", "next", "previous", "open", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "liveResults"].includes(command.type)) throw new EngineCommandError("Session has ended.");
+  if (session.resultScope && ["configurePolicy", "start", "next", "previous", "open", "reopen", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "liveResults"].includes(command.type)) throw new EngineCommandError("Session has ended.");
   const availabilityPhase = sessionAvailabilityPhase(session, now);
   if (availabilityPhase === "deleted" && !["expireAvailability", "purgeAvailability", "snapshot", "join", "answerSubmit", "disconnect"].includes(command.type)) throw new EngineCommandError("Session data has been deleted.");
-  if (availabilityPhase === "expired" && ["configurePolicy", "start", "next", "previous", "open", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "releaseSeat", "liveResults"].includes(command.type)) throw new EngineCommandError("Availability ended. Extend & reopen or deliberately End to show results.");
+  if (availabilityPhase === "expired" && ["configurePolicy", "start", "next", "previous", "open", "reopen", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "releaseSeat", "liveResults"].includes(command.type)) throw new EngineCommandError("Availability ended. Extend & reopen or deliberately End to show results.");
   switch (command.type) {
     case "configureAvailability": {
       if (command.role !== "control") throw new EngineCommandError("Only the presenter can change availability.");
@@ -721,6 +726,28 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       preserveOpening();
       // Earlier answers were timed against another opening, so speed can no longer be compared fairly.
       session.questionTiming![String(index)].timingFairnessInvalidated = true;
+      openContext(); state(); emitCount();
+      break;
+    }
+    case "reopen": {
+      if (command.role !== "control") throw new EngineCommandError("Only the presenter can open a question again.");
+      const index = session.currentQuestionIndex, q = questionAt(session, quiz);
+      if ((command.questionIndex !== undefined && command.questionIndex !== index)
+        || (command.startedAt !== undefined && command.startedAt !== session.questionStartedAt)) {
+        throw new EngineCommandError("The question has changed. Refresh its state before opening it again.");
+      }
+      if (isSelfPaced(session) || session.state !== "QUESTION_CLOSED" || !q || isSlideType(getQuestionType(q)) || session.revealedQuestionIndexes?.has(index)) {
+        throw new EngineCommandError("Only a closed question that has not been revealed can be opened again.");
+      }
+      const timing = timingFor(session, quiz) ?? { startedAt: now, deadlineAt: null, restarts: [] };
+      timing.restarts.push({ restartedAt: now, previousStartedAt: timing.startedAt, previousDeadlineAt: timing.deadlineAt });
+      timing.startedAt = now;
+      timing.deadlineAt = q.timeLimitSec !== null && Number.isFinite(q.timeLimitSec) && q.timeLimitSec > 0 ? now + q.timeLimitSec * 1000 : null;
+      timing.timingFairnessInvalidated = true;
+      session.questionTiming ??= {};
+      session.questionTiming[String(index)] = timing;
+      session.state = "QUESTION_OPEN";
+      preserveOpening();
       openContext(); state(); emitCount();
       break;
     }

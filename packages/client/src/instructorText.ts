@@ -11,6 +11,16 @@ export function restartCountdownDetail(question: { questionType: QuestionType; i
     : null;
 }
 
+/** Who sets the pace of a session, as the presenter chose it. */
+export function pacingLabel(selfPaced: boolean): string {
+  return selfPaced ? "Self-paced" : "Presenter-paced";
+}
+
+/** What opening a closed question again does, beyond taking answers. */
+export function reopenDetail(question: { questionType: QuestionType; isPoll: boolean; timeLimitSec: number | null }, speedRanking: boolean): string | null {
+  return [question.timeLimitSec !== null && question.timeLimitSec > 0 ? "Full time again" : null, restartCountdownDetail(question, speedRanking)].filter(Boolean).join(". ") || null;
+}
+
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }

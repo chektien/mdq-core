@@ -5,6 +5,8 @@ interface SessionCodeCardProps {
   qrDataUrl?: string;
   sessionCode: string;
   participantCount?: number;
+  /** Who sets the pace, for the presenter's own page. */
+  pacingLabel?: string;
   /** True while the presenter has closed joining: the card says so instead of showing the code and QR. */
   joinClosed?: boolean;
   /** True while the screen has lost its connection, so the count may be out of date. */
@@ -20,6 +22,7 @@ export default function SessionCodeCard({
   qrDataUrl,
   sessionCode,
   participantCount,
+  pacingLabel,
   joinClosed = false,
   offline = false,
   presentationUrl,
@@ -72,6 +75,7 @@ export default function SessionCodeCard({
             {participantCount} online
           </span>
         )}
+        {pacingLabel && <span className="session-code-card-meta session-code-card-pacing">{pacingLabel}</span>}
         {hasBody && <span className="session-code-card-icon" aria-hidden="true">{expanded ? "−" : "+"}</span>}
       </button>
 

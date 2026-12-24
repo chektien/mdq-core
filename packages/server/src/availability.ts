@@ -36,7 +36,7 @@ export function availabilityPayload(session: Session, now: number): SessionAvail
 }
 export function validateAvailabilityDeadline(availableUntil: unknown, now: number): asserts availableUntil is number {
   if (typeof availableUntil !== "number" || !Number.isSafeInteger(availableUntil) || availableUntil <= now || availableUntil > now + MAX_SESSION_AVAILABILITY_MS) {
-    throw new Error("Choose an exact future deadline no more than seven days from server now.");
+    throw new Error("Choose an exact future deadline no more than 90 days from server now.");
   }
 }
 export function nextAvailabilityAlarm(session: Session, now: number): SessionAvailabilityAlarm | null {

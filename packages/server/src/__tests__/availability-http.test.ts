@@ -5,7 +5,7 @@ import { createServer } from "http";
 import type { AddressInfo } from "net";
 import request from "supertest";
 import { io as client, Socket } from "socket.io-client";
-import { Quiz, SESSION_RECOVERY_MS, SessionAvailabilityPayload, SocketEvents, StudentJoinedPayload } from "@mdq/shared";
+import { MAX_SESSION_AVAILABILITY_MS, Quiz, SESSION_RECOVERY_MS, SessionAvailabilityPayload, SocketEvents, StudentJoinedPayload } from "@mdq/shared";
 import { createApp } from "../app";
 import { clearAllSessions, deserializeSession, getSession, serializeSession, storeSession } from "../session";
 import { clearInstructorSessionsForTests } from "../instructor-auth";
@@ -34,7 +34,7 @@ it("actual expiry/reconnect/extension/End transports deny new seats and result l
   try {
     const teacher = request.agent(app);
     await teacher.post("/api/instructor/login").send({ password: "synthetic-password" }).expect(204);
-    await teacher.post("/api/session").send({ week: "synthetic", availableUntil: Date.now() + SESSION_RECOVERY_MS + 10_000 }).expect(400);
+    await teacher.post("/api/session").send({ week: "synthetic", availableUntil: Date.now() + MAX_SESSION_AVAILABILITY_MS + 10_000 }).expect(400);
     const expiry = Date.now() + 1000;
     const made = await teacher.post("/api/session").send({ week: "synthetic", availableUntil: expiry }).expect(201);
     sessionId = made.body.sessionId;
@@ -114,5 +114,31 @@ it("native notification/purge alarms resolve rehydrated identity and purge unrec
     if (oldPassword === undefined) delete process.env.INSTRUCTOR_PASSWORD;else process.env.INSTRUCTOR_PASSWORD = oldPassword;
     if (oldKey === undefined) delete process.env.INSTRUCTOR_KEY;else process.env.INSTRUCTOR_KEY = oldKey;
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("a session open for 90 days sets timers no longer than Node takes, and stays open when an early one fires", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdq-availability-long-"));
+  fs.writeFileSync(path.join(dir, "synthetic.md"), DECK);
+  const oldPassword = process.env.INSTRUCTOR_PASSWORD, oldKey = process.env.INSTRUCTOR_KEY;
+  process.env.INSTRUCTOR_PASSWORD = "synthetic-password"; delete process.env.INSTRUCTOR_KEY;
+  clearAllSessions(); clearInstructorSessionsForTests();
+  const real = global.setTimeout, long: { run: () => void; delay: number }[] = [];
+  const spy = jest.spyOn(global, "setTimeout").mockImplementation(((run: () => void, delay?: number) => {
+    if ((delay ?? 0) < 86_400_000) return real(run, delay);
+    long.push({ run, delay: delay! }); const timer = real(() => undefined, 0); return timer;
+  }) as typeof setTimeout);
+  try {
+    const app = createApp({ quizDir: dir, dataDir: path.join(dir, "runtime") }), teacher = request.agent(app);
+    await teacher.post("/api/instructor/login").send({ password: "synthetic-password" }).expect(204);
+    const made = await teacher.post("/api/session").send({ week: "synthetic", availableForMs: MAX_SESSION_AVAILABILITY_MS }).expect(201);
+    expect(long.map(timer => timer.delay)).toEqual([2_147_483_647]);
+    long[0].run();
+    expect(long.map(timer => timer.delay)).toEqual([2_147_483_647, 2_147_483_647]);
+    expect((await request(app).get(`/api/session/${made.body.sessionId}/availability`).expect(200)).body.phase).toBe("active");
+  } finally {
+    spy.mockRestore(); clearAllSessions(); clearInstructorSessionsForTests(); fs.rmSync(dir, { recursive: true, force: true });
+    if (oldPassword === undefined) delete process.env.INSTRUCTOR_PASSWORD; else process.env.INSTRUCTOR_PASSWORD = oldPassword;
+    if (oldKey !== undefined) process.env.INSTRUCTOR_KEY = oldKey;
   }
 });

@@ -15,6 +15,7 @@ import {
   prevQuestion,
   nextQuestion,
   closeQuestion,
+  reopenQuestion,
   restartCountdown,
   revealAnswer,
   endSession,
@@ -62,7 +63,7 @@ import { getPresenterQuestionModeText, getRevealActionLabel } from "../questionM
 import { decidePresenterKey, documentHasOpenDialog, navBlockedReason, pickNavAction, type PresenterNavContext } from "../presenterKeys";
 import { presenterPlace } from "../presenterPlace";
 import { readShowStudentIds, saveShowStudentIds } from "../showStudentIds";
-import { answeredLabel, restartCountdownDetail, closedLabel as closedLabelFor, pluralize, positionLabel as positionLabelFor } from "../instructorText";
+import { answeredLabel, reopenDetail, restartCountdownDetail, closedLabel as closedLabelFor, pacingLabel, pluralize, positionLabel as positionLabelFor } from "../instructorText";
 
 type InstructorPhase = "setup" | "lobby" | "live" | "ended";
 const INSTRUCTOR_RESTORE_KEY = "mdquiz_instructor_session";
@@ -787,6 +788,7 @@ export default function InstructorView({
               </span>
               <span className="instructor-participant-count-label text-zinc-400 text-lg ml-2">participants joined</span>
             </div>
+            <p className="text-zinc-400 text-sm text-center">{pacingLabel((sock.policy?.pacing ?? pacing) === "self-paced")}</p>
 
             {/* Participant list */}
             {((sock.participants?.count ?? 0) > 0 || (sock.participants?.offline?.length ?? 0) > 0) && (
@@ -1362,6 +1364,13 @@ function LiveView({
         reason: waitingReason,
         tone: "primary",
       });
+      if (q && !isReviewing) actions.push({
+        label: "Open Again",
+        detail: reopenDetail(q, speedRanking),
+        onClick: () => onAction(async () => { const result = await reopenQuestion(sessionId, { questionIndex: q.questionIndex, startedAt: q.startedAt }); onSpeedInvalidated(); return result; }, "open again"),
+        disabled: controlsUnavailable,
+        reason: waitingReason,
+      });
     }
     if (canShowLeaderboard) {
       actions.push({
@@ -1693,6 +1702,7 @@ function LiveView({
             qrDataUrl={accessInfo?.qrCodeDataUrl}
             sessionCode={sessionCode}
             participantCount={participantCount}
+            pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
             presentationUrl={accessInfo?.presentationUrl}
             joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -1797,6 +1807,7 @@ function LiveView({
                 qrDataUrl={accessInfo?.qrCodeDataUrl}
                 sessionCode={sessionCode}
                 participantCount={participantCount}
+                pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
                 presentationUrl={accessInfo?.presentationUrl}
                 joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -1816,6 +1827,7 @@ function LiveView({
                 qrDataUrl={accessInfo?.qrCodeDataUrl}
                 sessionCode={sessionCode}
                 participantCount={participantCount}
+                pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
                 presentationUrl={accessInfo?.presentationUrl}
                 joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -1923,6 +1935,7 @@ function LiveView({
             qrDataUrl={accessInfo?.qrCodeDataUrl}
             sessionCode={sessionCode}
             participantCount={participantCount}
+            pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
             presentationUrl={accessInfo?.presentationUrl}
             joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -2027,6 +2040,7 @@ function LiveView({
             qrDataUrl={accessInfo?.qrCodeDataUrl}
             sessionCode={sessionCode}
             participantCount={participantCount}
+            pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
             presentationUrl={accessInfo?.presentationUrl}
             joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -2068,6 +2082,7 @@ function LiveView({
           qrDataUrl={accessInfo.qrCodeDataUrl}
           sessionCode={sessionCode}
           participantCount={sock.participants?.count ?? 0}
+          pacingLabel={pacingLabel(selfPaced)}
           presentationUrl={accessInfo.presentationUrl}
           joinUrl={accessInfo.shortUrl || accessInfo.fullUrl}
           shortUrl={accessInfo.shortUrl}

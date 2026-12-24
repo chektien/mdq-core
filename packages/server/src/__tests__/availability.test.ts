@@ -82,7 +82,7 @@ it("authenticated recovery preserves serialized immutable quiz/policy/seats/subm
   }
   expect(() => apply(session, quiz, { type: "configureAvailability", role: "participant", availableUntil: until }, 20_000)).toThrow("presenter");
   expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: 10_000 }, 5_000)).toThrow("later");
-  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: 20_000 + MAX_SESSION_AVAILABILITY_MS + 1 }, 20_000)).toThrow("seven days");
+  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: 20_000 + MAX_SESSION_AVAILABILITY_MS + 1 }, 20_000)).toThrow("90 days");
   expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: 2 * SESSION_RECOVERY_MS }, 10_000 + SESSION_RECOVERY_MS)).toThrow("deleted");
 });
 it("legacy numeric question clocks and revealed attempts cannot receive a new reward after availability recovery", () => {
@@ -133,7 +133,7 @@ it("duration extension resolves at command time and rejects ambiguous, shorter o
   session.availability = { schemaVersion: 1, availableUntil: 10_000, generation: 1 };
   const changed = apply(session, quiz, { type: "configureAvailability", role: "control", extendForMs: 7_200_000 }, 5000).session;
   expect(changed.availability?.availableUntil).toBe(7_205_000);
-  for (const request of [{ extendForMs: 7_200_000, availableUntil: 7_205_000 }, { extendForMs: 60_000 }, { extendForMs: 604_800_001 }, { extendForMs: NaN }]) {
+  for (const request of [{ extendForMs: 7_200_000, availableUntil: 7_205_000 }, { extendForMs: 60_000 }, { extendForMs: MAX_SESSION_AVAILABILITY_MS + 1 }, { extendForMs: NaN }]) {
     expect(() => apply(changed, quiz, { type: "configureAvailability", role: "control", ...request }, 5000)).toThrow();
   }
 });
@@ -148,7 +148,7 @@ it("adapter retention survives restore, keeps expiry private, and leaves the sev
   expect(sessionAvailabilityPhase(session, until + 7 * day)).toBe("expired");
   expect(availabilityPayload(session, until)).toMatchObject({ recoverBefore: until + retention, deleteAt: until + retention });
   expect(participantResultsPayload(session, quiz, "synthetic-seat", until + 30 * day)).toBeNull();
-  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: until + 30 * day + MAX_SESSION_AVAILABILITY_MS + 1 }, until + 30 * day)).toThrow("seven days");
+  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: until + 30 * day + MAX_SESSION_AVAILABILITY_MS + 1 }, until + 30 * day)).toThrow("90 days");
   const recovered = apply(session, quiz, { type: "configureAvailability", role: "control", extendForMs: day }, until + 30 * day).session;
   expect(recovered.retention).toEqual(session.retention);
   expect(recovered.submissions).toEqual(session.submissions);

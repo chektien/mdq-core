@@ -137,6 +137,9 @@ export function resultsFileName(title: string, createdAt: number): string {
 /** A participant's public key is a UUID; anything much longer is not one. */
 const MAX_PUBLIC_KEY_LENGTH = 128;
 
+/** The longest delay a timer takes. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 export function createApp(quizDirOrOpts?: string | AppOptions) {
   const app = express();
   app.use(cors());
@@ -400,7 +403,8 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
         onMessages?.(current, current.sessionId, result);
         scheduleAvailability(current);
       }
-    }, Math.max(0, alarm.dueAt - Date.now()));
+    // Node fires a longer timer at once. An early one finds nothing due and sets the next.
+    }, Math.min(MAX_TIMER_MS, Math.max(0, alarm.dueAt - Date.now())));
     timer.unref();
     availabilityTimers.set(session.sessionId, timer);
   }
@@ -848,6 +852,7 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
     { path: API.SESSION_PREV, type: "previous" },
     { path: API.SESSION_NEXT, type: "next" },
     { path: API.SESSION_CLOSE, type: "close" },
+    { path: API.SESSION_REOPEN, type: "reopen" },
     { path: API.SESSION_RESTART_COUNTDOWN, type: "restartCountdown" },
     { path: API.SESSION_REVEAL, type: "reveal" },
     { path: API.SESSION_END, type: "end" },
@@ -866,13 +871,13 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
           let command: Command = action.type === "restartCountdown" ? { type: "restartCountdown", role: "control" }
             : action.type === "end" ? { type: "end", discloseResults: req.body?.discloseResults !== false }
             : { type: action.type } as Command;
-          if (action.type === "close") {
+          if (action.type === "close" || action.type === "reopen") {
             const { questionIndex, startedAt } = req.body ?? {};
             if ((questionIndex !== undefined && (!Number.isInteger(questionIndex) || questionIndex < 0))
               || (startedAt !== undefined && (typeof startedAt !== "number" || !Number.isFinite(startedAt) || startedAt < 0))) {
               return res.status(400).json({ error: "Send a valid questionIndex and startedAt." });
             }
-            command = { type: "close", questionIndex, startedAt };
+            command = action.type === "close" ? { type: "close", questionIndex, startedAt } : { type: "reopen", role: "control", questionIndex, startedAt };
           }
           const result = apply(current, quiz, command, Date.now());
           if (action.type === "close" && result.messages.length === 0) {
