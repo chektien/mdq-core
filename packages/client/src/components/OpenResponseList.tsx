@@ -20,6 +20,13 @@ interface OpenResponseListProps {
   notice?: string | null;
 }
 
+/** The same answers in the same places, with the same buttons, for the same question. */
+const sameToRead = (before: OpenResponseListProps, now: OpenResponseListProps): boolean => before.onToggleHidden === now.onToggleHidden && before.onSetAllHidden === now.onSetAllHidden
+  && before.responses.length === now.responses.length && before.responses.every((response, at) => {
+    const other = now.responses[at];
+    return response.publicKey === other.publicKey && response.responseText === other.responseText && (response.hidden === true) === (other.hidden === true);
+  });
+
 /**
  * The open responses to one question. When `onToggleHidden` is given (the
  * instructor's view), every response has a Hide / Show button, and a hidden
@@ -27,7 +34,7 @@ interface OpenResponseListProps {
  */
 export default function OpenResponseList(props: OpenResponseListProps) {
   // The presenter acts on this list while answers keep coming in, so it stands still under a press.
-  const { view, box, guard } = useHeldWhilePressed(props, (shown) => !!(shown.onToggleHidden || shown.onSetAllHidden));
+  const { view, box, guard } = useHeldWhilePressed(props, (shown) => !!(shown.onToggleHidden || shown.onSetAllHidden), sameToRead);
   const {
     responses,
     title = "Responses",

@@ -1,63 +1,59 @@
 /// <reference lib="dom" />
-import { CLICK_WAIT_MS, Presses, pressesOf } from "../../../client/src/presses";
+import { CLICK_WAIT_MS, clickMeant, Presses, pressesOf } from "../../../client/src/presses";
 
-const button = (name: string) => ({ name, closest: () => target(name) }), known = new Map<string, object>();
-const target = (name: string): object => { if (!known.has(name)) known.set(name, button(name)); return known.get(name)!; };
-const show = target("Show"), hide = target("Hide");
+const target = (name: string) => { const button: { name: string; closest: () => object } = { name, closest: () => button }; return button; };
+const show = target("Show"), hide = target("Hide"), beside = { closest: () => null };
+const finger = (pointerId: number) => ({ detail: 1, pointerId }), unnamed = { detail: 1 }, helper = { detail: 0, pointerId: -1 };
 
-describe("which click belongs to which press", () => {
-  it("is the one on the button where a press began, or any when nothing is pressed", () => {
-    const presses = new Presses();
-    expect(presses.owns(show)).toBe(true);
-    presses.begin(1, hide); presses.release(1);
-    expect([presses.owns(hide), presses.owns(show), presses.owns(null)]).toEqual([true, false, false]);
-    presses.clicked();
-    expect(presses.owns(show)).toBe(true);
-    // A press that began beside a button owns no button.
-    presses.begin(1, null); expect(presses.owns(show)).toBe(false);
-  });
-  it("keeps overlapping presses apart, and a cancelled one leaves nothing behind", () => {
-    const presses = new Presses();
-    presses.begin(1, show); presses.begin("key", show); presses.clicked(); presses.end("key");
-    expect(presses.on((pressed) => pressed === show)).toBe(true);
-    presses.begin(7, hide); presses.end(7);
-    expect([presses.owns(show), presses.owns(hide)]).toEqual([true, false]);
-    presses.end(1); expect([presses.owns(show), presses.owns(hide)]).toEqual([true, true]);
-  });
-  it("does not let the end of one press take a newer one of the same pointer with it", () => {
-    const presses = new Presses();
-    presses.begin(1, show); const { finish } = presses.release(1);
-    presses.begin(1, hide); finish();
-    expect(presses.owns(hide)).toBe(true); expect(presses.owns(show)).toBe(false);
-  });
-});
-
-describe("presses on a page", () => {
+describe("which click is meant", () => {
   type Listener = (event: Record<string, unknown>) => void;
-  const pageOf = () => { const on = new Map<string, Listener>(); const page = { addEventListener: (type: string, listener: Listener) => { on.set(type, listener); } } as unknown as Window;
-    return { record: pressesOf(page), again: () => pressesOf(page), fire: (type: string, event: Record<string, unknown> = {}) => on.get(type)!(event) }; };
+  const pageOf = () => { const on = new Map<string, Listener>(), page = { addEventListener: (type: string, listener: Listener) => { on.set(type, listener); } } as unknown as Window, record = pressesOf(page);
+    return { ...record, again: () => pressesOf(page), held: () => record.presses.on(() => true), fire: (type: string, event: Record<string, unknown> = {}) => on.get(type)!(event),
+      down: (pointerId: number, on_: object, more = {}) => on.get("pointerdown")!({ pointerId, pointerType: "touch", isPrimary: true, target: on_, ...more }), up: (pointerId: number) => on.get("pointerup")!({ pointerId }),
+      meant: (click: { detail: number; pointerId?: number }, button: object, settled = false) => clickMeant(record.presses, click, button, settled) }; };
   beforeEach(() => { jest.useFakeTimers(); });
   afterEach(() => { jest.useRealTimers(); });
 
-  it("ends a press with its click, or a moment after letting go when none comes", () => {
-    const { record, again, fire } = pageOf(), changes = jest.fn(); record.listeners.add(changes);
-    expect(again()).toBe(record);
-    fire("pointerdown", { pointerId: 1, target: show }); expect(record.presses.on(() => true)).toBe(true);
-    fire("pointerup", { pointerId: 1 }); expect(record.presses.on(() => true)).toBe(true);
-    fire("click"); expect(record.presses.on(() => true)).toBe(false);
-    fire("pointerdown", { pointerId: 1, target: show }); fire("pointerup", { pointerId: 1 });
-    jest.advanceTimersByTime(CLICK_WAIT_MS - 1); expect(record.presses.on(() => true)).toBe(true);
-    jest.advanceTimersByTime(1); expect(record.presses.on(() => true)).toBe(false);
-    expect(changes).toHaveBeenCalled();
+  it("is a pointer's click where its own press began, whatever else is held", () => {
+    const { down, up, meant, fire } = pageOf();
+    down(1, show, { pointerType: "mouse" }); fire("keydown", { key: " ", target: show });
+    // A finger pressed Hide, and Show has moved under it. The mouse and Space are on Show, but this click is the finger's.
+    down(5, hide); up(5);
+    expect([meant(finger(5), show), meant(finger(5), hide), meant(unnamed, show), meant(unnamed, hide)]).toEqual([false, true, false, true]);
+    expect(meant(finger(1), show)).toBe(true);
+    down(6, beside); up(6); expect([meant(finger(6), show), meant(finger(6), show, true)]).toEqual([false, false]);
   });
-  it("ends at once when a touch is cancelled or the page is left, and only Enter and Space on a button press it", () => {
-    const { record: { presses }, fire } = pageOf();
-    fire("pointerdown", { pointerId: 3, target: show }); fire("pointercancel", { pointerId: 3 }); expect(presses.on(() => true)).toBe(false);
-    fire("pointerdown", { pointerId: 4, target: show }); fire("blur"); expect(presses.on(() => true)).toBe(false);
-    for (const event of [{ key: "Tab", target: show }, { key: "Enter", repeat: true, target: show }, { key: "Enter", target: { closest: () => null } }]) fire("keydown", event);
-    expect(presses.on(() => true)).toBe(false);
-    fire("keydown", { key: "Enter", target: show }); expect(presses.owns(hide)).toBe(false); fire("keyup", { key: "Enter" }); expect(presses.owns(hide)).toBe(true);
-    // Space clicks as it comes up, so its press waits for the click.
-    fire("keydown", { key: " ", target: show }); fire("keyup", { key: " " }); expect(presses.on(() => true)).toBe(true); fire("click"); expect(presses.on(() => true)).toBe(false);
+  it("is a click by a key, assistive technology or a script on any button, also while something is pressed", () => {
+    const { down, up, meant } = pageOf();
+    expect(meant(helper, show)).toBe(true);
+    down(5, show); expect(meant(helper, hide)).toBe(true); up(5); expect(meant(helper, hide)).toBe(true);
+    // The part of the page under the finger was replaced, and nothing was heard of the finger again.
+    down(7, show); expect(meant(helper, hide)).toBe(true);
+  });
+  it("needs a page that has settled when nothing is known of a physical press", () => {
+    const { meant, down, up } = pageOf();
+    expect([meant(finger(3), show), meant(unnamed, show), meant(finger(3), show, true), meant(unnamed, show, true)]).toEqual([false, false, true, true]);
+    // An unseen end of one touch does not stand in the way of the next.
+    down(7, show); down(8, hide); up(8); expect(meant(finger(8), hide)).toBe(true); expect(meant(unnamed, hide)).toBe(true);
+  });
+  it("holds each key and pointer for itself", () => {
+    const { fire, held, down } = pageOf();
+    fire("keydown", { key: "Enter", target: show }); fire("keydown", { key: " ", target: show }); fire("keyup", { key: "Enter" }); expect(held()).toBe(true);
+    fire("keyup", { key: " " }); expect(held()).toBe(true); fire("click"); expect(held()).toBe(false);
+    down(1, show, { pointerType: "mouse" }); down(9, hide); fire("pointercancel", { pointerId: 9 }); expect(held()).toBe(true);
+    // The focus can leave the page with the mouse still down. A key let go elsewhere is not heard of.
+    fire("keydown", { key: " ", target: hide }); fire("blur"); expect(held()).toBe(true);
+    fire("pointermove", { pointerId: 1, pointerType: "mouse", buttons: 1 }); expect(held()).toBe(true); fire("pointermove", { pointerId: 1, pointerType: "mouse", buttons: 0 }); expect(held()).toBe(false);
+    for (const event of [{ key: "Tab", target: show }, { key: "Enter", repeat: true, target: show }, { key: "Enter", target: beside }]) fire("keydown", event);
+    expect(held()).toBe(false);
+  });
+  it("ends a press with its click, or a moment after letting go, and leaves a newer one alone", () => {
+    const { fire, held, down, up, again, listeners, presses } = pageOf(), changes = jest.fn(); listeners.add(changes);
+    expect(again().presses).toBe(presses);
+    down(4, show); up(4); expect(held()).toBe(true); fire("click"); expect(held()).toBe(false);
+    down(1, show, { pointerType: "mouse" }); up(1); jest.advanceTimersByTime(CLICK_WAIT_MS - 1); expect(held()).toBe(true);
+    down(1, hide, { pointerType: "mouse" }); jest.advanceTimersByTime(1); expect(held()).toBe(true);
+    up(1); jest.advanceTimersByTime(CLICK_WAIT_MS); expect(held()).toBe(false); expect(changes).toHaveBeenCalled();
+    expect(new Presses().behind()).toBeUndefined();
   });
 });
