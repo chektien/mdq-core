@@ -59,6 +59,31 @@ const to = (messages: EngineMessage[], audience: string, event: string) => messa
 const texts = (entries?: { responseText: string }[]) => (entries ?? []).map((e) => e.responseText).sort();
 
 describe("open response moderation", () => {
+  it("asks for approval again when a shown response is written anew, and keeps the others' and the hidden ones as they were", () => {
+    const write = (i: number, responseText: string): Command => ({ type: "answerSubmit", studentId: IDS[i], payload: { questionIndex: 1, responseText } });
+    const shown = (messages: EngineMessage[]) => texts((to(messages, "display", SocketEvents.ANSWER_COUNT).at(-1)!.payload as AnswerCountPayload).openResponses);
+    const { keys, step } = openSession(true);
+    step(hide(1, keys[0], false)); expect(shown(step(hide(1, keys[2], false)))).toEqual([TEXTS[0], TEXTS[2]].sort());
+    // The same words, sent again, are what the presenter saw.
+    expect(shown(step(write(0, ` ${TEXTS[0]} `)))).toEqual([TEXTS[0], TEXTS[2]].sort());
+    const other = step(write(0, "Something else entirely"));
+    expect(shown(other)).toEqual([TEXTS[2]]);
+    expect(JSON.stringify(to(other, "display", SocketEvents.ANSWER_COUNT))).not.toContain("Something else entirely");
+    const own = (to(other, "control", SocketEvents.ANSWER_COUNT).at(-1)!.payload as AnswerCountPayload).openResponses!.find((entry) => entry.responseText === "Something else entirely")!;
+    expect(own.hidden).toBe(true);
+    // Shown again on purpose, it is.
+    expect(shown(step(hide(1, keys[0], false)))).toEqual(["Something else entirely", TEXTS[2]].sort());
+    // Where responses show unless hidden, a hidden one stays hidden whatever is written.
+    const open = openSession(false); open.step(hide(1, open.keys[1])); open.step(write(1, "Other words"));
+    const revealed = open.step({ type: "close" }, 9000).concat(open.step({ type: "reveal" }, 9100));
+    expect(JSON.stringify(to(revealed, "display", SocketEvents.RESULTS_REVEAL))).not.toContain("Other words");
+  });
+  it("asks again as well after the presenter closes the question, shows a response and opens the question again", () => {
+    const { keys, step } = openSession(true);
+    step({ type: "close" }, 3000); step(hide(1, keys[1], false)); step({ type: "reopen", role: "control" }, 4000);
+    const other = step({ type: "answerSubmit", studentId: IDS[1], payload: { questionIndex: 1, responseText: "Not what was shown" } }, 4100);
+    expect(JSON.stringify(to(other, "display", SocketEvents.ANSWER_COUNT))).not.toContain("Not what was shown");
+  });
   it("keeps a session from before default-hidden on its reveal-only boundary: no text on the projector while open", () => {
     for (const flag of [undefined, false]) {
       const { step } = openSession(flag);
@@ -114,12 +139,13 @@ describe("open response moderation", () => {
     expect(snapshot).toEqual(allHidden);
   });
 
-  it("keeps shown and hidden choices on edits and starts a new participant hidden", () => {
+  it("hides an edited response until it is shown again, keeps a hidden one hidden and starts a new participant hidden", () => {
     const { step, keys } = openSession(true);
     step(hide(1, keys[0], false));
     const shownEdit = step({ type: "answerSubmit", studentId: IDS[0], payload: { questionIndex: 1, responseText: "Edited shown" } });
     const display = to(shownEdit, "display", SocketEvents.ANSWER_COUNT)[0].payload as AnswerCountPayload;
-    expect(texts(display.openResponses)).toEqual(["Edited shown"]);
+    expect(texts(display.openResponses)).toEqual([]);
+    step(hide(1, keys[0], false));
     const hiddenEdit = step({ type: "answerSubmit", studentId: IDS[1], payload: { questionIndex: 1, responseText: "Edited hidden" } });
     expect(JSON.stringify(to(hiddenEdit, "display", SocketEvents.ANSWER_COUNT))).not.toContain("Edited hidden");
     step({ type: "join", socketId: "sock-new", newToken: "tok-new", payload: { studentId: "smoke-new" } });

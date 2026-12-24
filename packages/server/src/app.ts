@@ -13,6 +13,7 @@ import {
   getActiveSessions,
   getDistribution,
   getOpenResponses,
+  MAX_TIMER_MS,
 } from "./session";
 import { parseQuizMarkdown } from "./parser";
 import { publicResultsHidden, releasedQuestionIndexes, getSessionScoredQuestionCount, effectiveRanking, sessionPolicy } from "./policy";
@@ -136,9 +137,6 @@ export function resultsFileName(title: string, createdAt: number): string {
 
 /** A participant's public key is a UUID; anything much longer is not one. */
 const MAX_PUBLIC_KEY_LENGTH = 128;
-
-/** The longest delay a timer takes. */
-const MAX_TIMER_MS = 2_147_483_647;
 
 export function createApp(quizDirOrOpts?: string | AppOptions) {
   const app = express();
@@ -879,7 +877,8 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
             }
             command = action.type === "close" ? { type: "close", questionIndex, startedAt } : { type: "reopen", role: "control", questionIndex, startedAt };
           }
-          const result = apply(current, quiz, command, Date.now());
+          // A question the presenter closed stays closed when they come back to it. Open Again opens it.
+          const result = apply(current, quiz, command, Date.now(), { rememberClosed: true });
           if (action.type === "close" && result.messages.length === 0) {
             return res.json({ state: current.state, questionIndex: current.currentQuestionIndex });
           }

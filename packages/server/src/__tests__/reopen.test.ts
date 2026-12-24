@@ -1,7 +1,9 @@
 import { Question, Quiz, Session, SocketEvents } from "@mdq/shared";
 import { apply, Command, EngineCommandError } from "../engine";
 import { effectiveRanking } from "../policy";
+import type { Server } from "socket.io";
 import { deserializeSession, serializeSession } from "../session";
+import { clearSessionTimers, startQuestionTimer } from "../socket";
 
 const question = (index: number, timeLimitSec: number | null, kind: "multiple_choice" | "slide" = "multiple_choice"): Question => ({
   index, topic: `Item ${index}`, textMd: "Choose.", textHtml: "<p>Choose.</p>", questionType: kind, allowsMultiple: false, explanation: "", timeLimitSec,
@@ -64,5 +66,25 @@ describe("opening a closed question again", () => {
     refuse(play(quiz, [[{ type: "reveal" }, 2500], [{ type: "next" }, 2600]], closed), reopen, "Only a closed question");
     refuse(play(quiz, [[{ type: "start" }, 1000]], sessionOf("self-paced")), reopen, "Only a closed question");
     refuse(play(quiz, [[{ type: "end" }, 2500]], closed), reopen, "ended");
+  });
+});
+
+describe("a question with a time limit longer than a Node timer", () => {
+  it("stays open, waits in turns and closes when it is due", () => {
+    jest.useFakeTimers({ now: 1_000_000 });
+    const sent: string[] = [], room = { emit: (event: string) => { sent.push(event); return true; } }, io = { to: () => room } as unknown as Server;
+    try {
+      const limit = 2_592_000, quiz = quizOf(question(0, limit)), started = apply(sessionOf("presenter-paced"), quiz, { type: "start" }, Date.now());
+      const session = started.session;
+      const spy = jest.spyOn(global, "setTimeout");
+      startQuestionTimer(io, session, session.sessionId, limit, started.nextDeadline);
+      expect(spy.mock.calls.map(([, delay]) => delay)).toEqual([2_147_483_647]);
+      jest.setSystemTime(1_000_000 + 2_147_483_647); (spy.mock.calls[0][0] as () => void)();
+      expect(session.state).toBe("QUESTION_OPEN");
+      expect(spy.mock.calls.map(([, delay]) => delay)).toEqual([2_147_483_647, limit * 1000 - 2_147_483_647]);
+      jest.setSystemTime(1_000_000 + limit * 1000); (spy.mock.calls[1][0] as () => void)();
+      expect(session).toMatchObject({ state: "QUESTION_CLOSED", closedByTimer: true });
+      expect(sent).toContain(SocketEvents.QUESTION_CLOSE);
+    } finally { clearSessionTimers("session"); jest.restoreAllMocks(); jest.useRealTimers(); }
   });
 });

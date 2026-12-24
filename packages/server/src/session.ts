@@ -17,6 +17,9 @@ import {
 import { defaultSessionPolicy } from "./policy";
 import { assignLabel, ensureParticipantIdentity, newPublicKey } from "./identity";
 
+/** The longest delay a Node timer takes. A longer one fires at once. */
+export const MAX_TIMER_MS = 2_147_483_647;
+
 /** Error for invalid state transitions */
 export class StateTransitionError extends Error {
   constructor(

@@ -1343,7 +1343,7 @@ function LiveView({
     if (canClose) {
       if (q && q.timeLimitSec !== null && sock.remainingSec !== null && sock.remainingSec > 0 && !sock.reveal && !isReviewing) actions.push({
         label: "Restart Countdown",
-        detail: restartCountdownDetail(q, speedRanking),
+        detail: restartCountdownDetail(speedRanking),
         reason: waitingReason,
         onClick: () => onAction(async () => { const result = await restartCountdown(sessionId); onSpeedInvalidated(); return result; }, "restart countdown"),
         disabled: controlsUnavailable,

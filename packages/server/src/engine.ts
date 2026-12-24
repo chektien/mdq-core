@@ -943,6 +943,13 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
         const replacement = { ...existing, ...submission };
         if (contentVersion === undefined) delete replacement.contentVersion;
         session.submissions[existingIndex] = replacement;
+        // The presenter chose to show the text as it was. Other words need a choice of their own.
+        const shown = session.shownResponses?.[String(payload.questionIndex)];
+        if (seat && existing.responseText !== submission.responseText && shown?.includes(seat.publicKey)) {
+          const left = shown.filter((key) => key !== seat.publicKey), next = { ...session.shownResponses };
+          if (left.length) next[String(payload.questionIndex)] = left; else delete next[String(payload.questionIndex)];
+          session.shownResponses = Object.keys(next).length ? next : undefined;
+        }
       }
       else session.submissions.push(submission);
       emit(SocketEvents.ANSWER_ACCEPTED, { questionIndex: payload.questionIndex,

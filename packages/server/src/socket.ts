@@ -4,7 +4,7 @@ import { isSlideType } from "@mdq/shared";
 import { Server as HttpServer } from "http";
 import { Server, Socket } from "socket.io";
 import { SEAT_TAKEN_MESSAGE, SocketEvents, StudentJoinPayload, StudentJoinedPayload, AnswerSubmitPayload, TICK_INTERVAL_MS, Quiz, Session, SOCKET_ROLES, type SocketRole } from "@mdq/shared";
-import { getSession } from "./session";
+import { getSession, MAX_TIMER_MS } from "./session";
 import { apply, audienceReaches, type Audience, type EngineMessage, type EngineResult } from "./engine";
 import { getQuestionType } from "./scoring";
 import { isInstructorAuthEnabled, getInstructorSessionFromCookie, hasValidInstructorSession } from "./instructor-auth";
@@ -187,17 +187,27 @@ export function startQuestionTimer(io: Server, session: Session, sessionId: stri
     emitMessages(io, sessionId, apply(session, quiz, { type: "tick", remainingSec: remaining }, Date.now()).messages);
   }, TICK_INTERVAL_MS);
   tickTimers.set(sessionId, tick);
-  const timer = setTimeout(() => {
-    if (sessionTimers.get(sessionId) !== timer || !isCurrent()) { if (sessionTimers.get(sessionId) === timer) clearSessionTimers(sessionId); return; }
-    clearSessionTimers(sessionId);
+  const close = () => {
     // A caller-supplied time limit has no engine deadline, so the adapter closes the item it has confirmed is current.
     const result = nextDeadline == null
       ? apply(session, quiz, { type: "close" }, Date.now())
       : apply(session, quiz, { type: "timeout", deadline: due, questionIndex: timedIndex, startedAt: timedStart, restartCount }, Math.max(Date.now(), due));
     Object.assign(session, result.session);
     emitMessages(io, sessionId, result.messages);
-  }, Math.max(0, due - Date.now()));
-  sessionTimers.set(sessionId, timer);
+  };
+  let timer: NodeJS.Timeout;
+  // Node fires a longer timer at once, so a long question waits in turns until it is due.
+  const arm = () => {
+    const left = due - Date.now();
+    timer = setTimeout(() => {
+      if (sessionTimers.get(sessionId) !== timer || !isCurrent()) { if (sessionTimers.get(sessionId) === timer) clearSessionTimers(sessionId); return; }
+      if (left > MAX_TIMER_MS) { arm(); return; }
+      clearSessionTimers(sessionId);
+      close();
+    }, Math.min(MAX_TIMER_MS, Math.max(0, left)));
+    sessionTimers.set(sessionId, timer);
+  };
+  arm();
 }
 
 /** Compatibility entry points used by existing in-process callers. */
