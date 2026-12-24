@@ -10,7 +10,7 @@ describe("presenter toolbar", () => {
   const index = read("index.css");
 
   it("gives Prev the previous item's heading, the way Next shows the next one", () => {
-    expect(instructor).toMatch(/const previousQuestionHeading = isReviewing \|\| liveQuestionIndex <= 0\s*\? null\s*: getQuestionHeading\(liveQuestionIndex - 1\);/);
+    expect(instructor).toMatch(/const previousQuestionHeading = isReviewing\s*\? null\s*: getQuestionHeading\(place\.previous\);/);
     expect(instructor).toContain("detail: canPrev && waitingReason ? waitingReason : canPrev ? previousQuestionHeading : null,");
   });
 

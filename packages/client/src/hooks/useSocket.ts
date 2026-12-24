@@ -66,6 +66,8 @@ export interface QuestionState {
   /** Optional host version of this displayed content. */
   contentVersion?: number;
   questionIndex: number;
+  /** Where the item is shown, from 0, in a session with a stored item order. */
+  itemPosition?: number;
   topic: string;
   text: string;
   questionType: QuestionType;
@@ -591,6 +593,7 @@ export function useSocket(
         && (previousQuestion.attempt ?? 1) === (data.attempt ?? 1);
       const nextQuestion = {
         questionIndex: data.questionIndex,
+        itemPosition: data.itemPosition,
         topic: data.topic,
         text: resolvedBackground.text,
         questionType,
@@ -620,7 +623,11 @@ export function useSocket(
       // the student view does not clear an option chosen while offline.
       const openedQuestion = isSameOpening(previousQuestion, nextQuestion) ? previousQuestion : nextQuestion;
       // A repeated opening still brings the presenter's current live-results setting.
-      const shownQuestion = openedQuestion.liveResults === nextQuestion.liveResults ? openedQuestion : { ...openedQuestion, liveResults: nextQuestion.liveResults };
+      const settledQuestion = openedQuestion.liveResults === nextQuestion.liveResults ? openedQuestion : { ...openedQuestion, liveResults: nextQuestion.liveResults };
+      // So does its place, when items were added or moved around it.
+      const { itemPosition, questionNumber, questionTotal } = nextQuestion;
+      const shownQuestion = settledQuestion.itemPosition === itemPosition && (itemPosition === undefined || settledQuestion.questionNumber === questionNumber && settledQuestion.questionTotal === questionTotal)
+        ? settledQuestion : { ...settledQuestion, itemPosition, questionNumber, questionTotal };
       currentQuestionRef.current = shownQuestion;
       setCurrentQuestion(shownQuestion);
       setSessionState("QUESTION_OPEN");

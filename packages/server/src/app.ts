@@ -1,5 +1,5 @@
 import { availabilityPayload, nextAvailabilityAlarm, sessionAvailabilityPhase, validateAvailabilityDeadline } from "./availability";
-import { isSlideType } from "@mdq/shared";
+import { isSlideType, itemCount, itemPosition } from "@mdq/shared";
 import express, { type Request, type Response } from "express";
 import cors from "cors";
 import { API, AccessInfo, CumulativeLeaderboardEntry, PublicCumulativeLeaderboardEntry, ParseDiagnostic, formatDiagnostic, DeckPalette, DeckTheme, JoinLockRequest, LiveResultsRequest, Quiz, ReleaseSeatRequest, ResponseVisibilityRequest, ResponsesVisibilityRequest, Session, SessionState, PARTICIPANT_RESULT_RETENTION_MS, usesStudentIds } from "@mdq/shared";
@@ -729,7 +729,7 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
         releasedQuestionIndexes: session.policy ? releasedQuestionIndexes(session, quiz) : undefined,
         joinLocked: session.joinLocked === true,
         currentQuestionIndex: session.currentQuestionIndex,
-        questionCount: quiz.questions.length,
+        questionCount: itemCount(quiz), ...(quiz.itemOrder ? { itemOrder: quiz.itemOrder } : {}),
         questionHeadings: isAuthenticatedInstructor(req) ? getQuestionHeadings(quiz) : quiz.questions.map((q, i) => publicQuestionPayload(session, quiz, i, Date.now()) ? getQuestionHeading(q) : ""),
         questionSummaries: isAuthenticatedInstructor(req) ? getQuestionSummaries(quiz) : quiz.questions.map((q, i) => publicQuestionPayload(session, quiz, i, Date.now()) ? { heading: getQuestionHeading(q), questionType: getQuestionType(q), timeLimitSec: q.timeLimitSec } : {}),
         studentIds: usesStudentIds(quiz),
@@ -881,7 +881,7 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
           const session = current;
           Object.assign(session, result.session);
           const lockedOnLeaderboard = action.type === "leaderboardHide" && session.state === "LEADERBOARD"
-            && session.currentQuestionIndex >= quiz.questions.length - 1;
+            && itemPosition(quiz, session.currentQuestionIndex) >= itemCount(quiz) - 1;
           if (lockedOnLeaderboard) {
             return res.json({ state: session.state, questionIndex: session.currentQuestionIndex, lockedOnLeaderboard: true });
           }
@@ -1116,7 +1116,7 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
       palette: resolveDeckPalette(quiz, palette),
       state: session.state,
       joinLocked: session.joinLocked === true,
-      questionCount: quiz.questions.length,
+      questionCount: itemCount(quiz), ...(quiz.itemOrder ? { itemOrder: quiz.itemOrder } : {}),
       questionHeadings: isAuthenticatedInstructor(req) ? getQuestionHeadings(quiz) : quiz.questions.map((q, i) => publicQuestionPayload(session, quiz, i, Date.now()) ? getQuestionHeading(q) : ""),
       questionSummaries: isAuthenticatedInstructor(req) ? getQuestionSummaries(quiz) : quiz.questions.map((q, i) => publicQuestionPayload(session, quiz, i, Date.now()) ? { heading: getQuestionHeading(q), questionType: getQuestionType(q), timeLimitSec: q.timeLimitSec } : {}),
       policy: sessionPolicy(session),

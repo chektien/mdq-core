@@ -1,7 +1,7 @@
 import { activeSubmission, activeSubmissions, activeSubmissionsBySeat, activeSubmissionsOf, archiveActiveAttempt, currentAttempt, hasAnyAnswers } from "./attempts";
 import { availabilityAlarmMatches, availabilityPayload, nextAvailabilityAlarm, sessionAvailabilityPhase, validateAvailabilityDeadline } from "./availability";
-import { defaultSessionPolicy, effectiveRanking, getSessionScoredQuestionCount, isQuestionReleased, isSelfPaced, publicResultsHidden, releasedQuestionIndexes, scoredCorrectAnswersForSession } from "./policy";
-import { isSlideType } from "@mdq/shared";
+import { assertOrderedPolicy, defaultSessionPolicy, effectiveRanking, isQuestionReleased, isSelfPaced, publicResultsHidden, releasedQuestionIndexes, scoredCorrectAnswersForSession } from "./policy";
+import { isSlideType, itemBeside, itemOrder, itemPosition } from "@mdq/shared";
 import { containsBlockedLanguage, BLOCKED_LANGUAGE_MESSAGE } from "./text-filter";
 import {
   Question, Quiz, Session, SessionState, SocketEvents, QuestionOpenPayload, QuestionClosePayload, FoldoutNote,
@@ -127,6 +127,11 @@ export interface EngineResult {
 export interface EngineOptions {
   /** Returns true to reject text. Omit for the built-in matcher, or use false to disable filtering. */
   openResponseFilter?: ((text: string) => boolean) | false;
+  /**
+   * For a host that may give the running session an item order later: note how a closed question was left when the
+   * presenter goes back before its reveal, so it is still closed once the order exists. Nothing else changes.
+   */
+  rememberClosed?: boolean;
 }
 
 /** Why an answer from a device that has lost its seat is refused. */
@@ -191,11 +196,12 @@ export const timingFor = (session: Session, quiz: Quiz, index = session.currentQ
  * position. Shared by the live payload and the instructor's restore.
  */
 export const questionPosition = (quiz: Quiz, questionIndex: number): { questionNumber?: number; questionTotal?: number } => {
-  const q = quiz.questions[questionIndex];
-  if (!q || isSlideType(getQuestionType(q))) return {};
+  const q = quiz.questions[questionIndex], place = itemPosition(quiz, questionIndex);
+  if (!q || place < 0 || isSlideType(getQuestionType(q))) return {};
+  const shown = quiz.itemOrder === undefined ? quiz.questions : itemOrder(quiz).map((index) => quiz.questions[index]);
   return {
-    questionNumber: quiz.questions.slice(0, questionIndex + 1).filter((item) => !isSlideType(getQuestionType(item))).length,
-    questionTotal: quiz.questions.filter((item) => !isSlideType(getQuestionType(item))).length,
+    questionNumber: shown.slice(0, place + 1).filter((item) => !isSlideType(getQuestionType(item))).length,
+    questionTotal: shown.filter((item) => !isSlideType(getQuestionType(item))).length,
   };
 };
 const liveResultsEnabled = (session: Session, quiz: Quiz, index: number): boolean =>
@@ -244,16 +250,20 @@ const pollLiveMessages = (session: Session, quiz: Quiz, index: number, now: numb
   return messages;
 };
 
+/** The item a command or a reader names, unless a stored order leaves it out. */
+const shownItem = (quiz: Quiz, index: number) => itemPosition(quiz, index) < 0 ? undefined : quiz.questions[index];
+
 /** Audience-safe content; reading/previewing must never release an item. */
 export const publicQuestionPayload = (session: Session, quiz: Quiz, index: number, now: number): QuestionOpenPayload | null => {
   quiz = session.deckSnapshot ?? quiz;
+  assertOrderedPolicy(session, quiz);
   if (sessionAvailabilityPhase(session, now) === "deleted" || !isQuestionReleased(session, index)) return null;
-  const q = quiz.questions[index];
+  const q = shownItem(quiz, index);
   if (!q) return null;
   const attendeeNotes: FoldoutNote[] | undefined = q.attendeeNotes?.length ? q.attendeeNotes : undefined;
   const timing = timingFor(session, quiz, index);
   return {
-    questionIndex: index, topic: q.topic, text: q.textHtml,
+    questionIndex: index, ...(quiz.itemOrder ? { itemPosition: itemPosition(quiz, index) } : {}), topic: q.topic, text: q.textHtml,
     questionType: getQuestionType(q), attendeeNotes, slideMedia: q.slideMedia,
     slideMediaPosition: q.slideMediaPosition, slideMediaOpacity: q.slideMediaOpacity,
     slideBackground: q.slideBackground, slideLiveEmbed: q.slideLiveEmbed,
@@ -312,7 +322,7 @@ const revealPayload = (session: Session, quiz: Quiz, view: ResponseView, now = D
     openResponses: isOpenResponseQuestion(q) && view !== "participant" ? responsesFor(getOpenResponses(session, session.currentQuestionIndex), view) : undefined,
   };
 };
-/** One student's own submissions, with option labels turned into option positions. */
+/** One student's own submissions in deck order, with option labels turned into option positions. */
 export const ownAnswers = (session: Session, quiz: Quiz, studentId: string): StudentAnswer[] => activeSubmissionsOf(session, studentId)
   .map((s) => {
     const options = quiz.questions[s.questionIndex]?.options ?? [];
@@ -324,7 +334,7 @@ export const ownAnswers = (session: Session, quiz: Quiz, studentId: string): Stu
       ...(s.responseText ? { responseText: s.responseText } : {}),
     };
   })
-  .sort((a, b) => a.questionIndex - b.questionIndex);
+  .sort((a, b) => itemPosition(quiz, a.questionIndex) - itemPosition(quiz, b.questionIndex));
 /** Safe released-content projection. Adapters authenticate the seat before calling. */
 export function participantStudyItemPayload(session: Session, quiz: Quiz, index: number, studentId: string, now: number): import("@mdq/shared").ParticipantStudyItemPayload | null {
   quiz = session.deckSnapshot ?? quiz;
@@ -365,7 +375,7 @@ export function endSessionAdvisory(session: Session, quiz: Quiz): import("@mdq/s
   return {
     unfinishedParticipantCount: [...session.participants.values()].filter(seat => !seat.released && available.some(index => !answeredBySeat.get(seat.studentId)?.has(index))).length,
     // Legacy scoring intentionally retains its whole-deck scope, so do not promise exclusion.
-    unshownQuestionCount: session.policy ? quiz.questions.filter((question, index) => !isSlideType(getQuestionType(question)) && !released.has(index)).length : 0,
+    unshownQuestionCount: session.policy ? itemOrder(quiz).filter((index) => !isSlideType(getQuestionType(quiz.questions[index])) && !released.has(index)).length : 0,
   };
 }
 
@@ -404,12 +414,22 @@ export function participantResultsPayload(session: Session, quiz: Quiz, studentI
 }
 
 /**
+ * What a leaderboard shown during the session may count. In an ordered session the presenter can go back past a
+ * question that is still open, so only revealed ones count until the session ends.
+ */
+const boardAnswers = (session: Session, quiz: Quiz): Map<number, string[]> => {
+  const scored = scoredCorrectAnswersForSession(session, quiz);
+  if ((session.deckSnapshot ?? quiz).itemOrder === undefined || isSelfPaced(session) || session.state === "ENDED" || session.resultScope) return scored;
+  return new Map([...scored].filter(([index]) => session.revealedQuestionIndexes?.has(index)));
+};
+/**
  * The ranked rows for one view. `public` rows name people by label and public
  * key only, so they are safe for phones and the projector.
  */
-export function leaderboardRows(session: Session, quiz: Quiz, view: PayloadView, now = Date.now()): LeaderboardRow[] {
-  if ((view === "public" && publicResultsHidden(session, now)) || (session.policy && !getSessionScoredQuestionCount(session, quiz))) return [];
-  return computeLeaderboard(session, scoredCorrectAnswersForSession(session, quiz), effectiveRanking(session, quiz)).map((entry) => {
+export function leaderboardRows(session: Session, quiz: Quiz, view: PayloadView, now = Date.now(),
+  counted = view === "public" ? boardAnswers(session, quiz) : scoredCorrectAnswersForSession(session, quiz)): LeaderboardRow[] {
+  if ((view === "public" && publicResultsHidden(session, now)) || (session.policy && !counted.size)) return [];
+  return computeLeaderboard(session, counted, effectiveRanking(session, quiz)).map((entry) => {
     const participant = session.participants.get(entry.studentId);
     const row = {
       rank: entry.rank, publicKey: participant?.publicKey ?? "", label: participant?.label ?? "",
@@ -418,10 +438,11 @@ export function leaderboardRows(session: Session, quiz: Quiz, view: PayloadView,
     return view === "control" ? { ...row, studentId: entry.studentId, displayName: entry.displayName } : row;
   });
 }
-const leaderboardPayload = (session: Session, quiz: Quiz, view: PayloadView, now = Date.now()) => ({
-  entries: leaderboardRows(session, quiz, view, now),
-  totalQuestions: getSessionScoredQuestionCount(session, quiz),
-});
+// The presenter and the projector show the same board.
+const leaderboardPayload = (session: Session, quiz: Quiz, view: PayloadView, now = Date.now()) => {
+  const counted = boardAnswers(session, quiz);
+  return { entries: leaderboardRows(session, quiz, view, now, counted), totalQuestions: counted.size };
+};
 const participantsPayload = (session: Session, view: PayloadView): SessionParticipantsPayload => {
   const participants = [...session.participants.values()].filter((p) => p.connected)
     .map((p) => view === "control"
@@ -464,6 +485,9 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     session.revealedQuestionIndexes ??= new Set<number>();
     session.revealedQuestionIndexes.add(session.currentQuestionIndex);
   }
+  // A leaderboard that was showing when the session got its order may have nothing left that counts, such as when the
+  // only scored question is being asked again. It goes back to the reveal it came from.
+  if (session.state === "LEADERBOARD" && quiz.itemOrder !== undefined && session.policy && !boardAnswers(session, quiz).size) session.state = "REVEAL";
   const messages: EngineMessage[] = [];
   let seatTaken: EngineResult["seatTaken"];
   const emit = (event: string, payload: unknown, audience: Audience = "all") => messages.push(message(event, payload, audience));
@@ -477,6 +501,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
   };
   const emitReveal = () => {
     if (session.policy && !isQuestionReleased(session, session.currentQuestionIndex)) return;
+    if (ordered && !session.revealedQuestionIndexes?.has(session.currentQuestionIndex)) return;
     if (publicResultsHidden(session, now)) { emit(SocketEvents.RESULTS_REVEAL, revealPayload(session, quiz, "control", now), "control"); return; }
     if (isOpenResponseQuestion(questionAt(session, quiz))) {
       emit(SocketEvents.RESULTS_REVEAL, revealPayload(session, quiz, "control", now), "control");
@@ -485,7 +510,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     } else emit(SocketEvents.RESULTS_REVEAL, revealPayload(session, quiz, "display", now));
   };
   const emitLeaderboard = () => {
-    if (session.policy && !getSessionScoredQuestionCount(session, quiz)) return;
+    if (session.policy && !boardAnswers(session, quiz).size) return;
     emit(SocketEvents.LEADERBOARD_UPDATE, leaderboardPayload(session, quiz, "control", now), "control");
     if (!publicResultsHidden(session, now)) emit(SocketEvents.LEADERBOARD_UPDATE, leaderboardPayload(session, quiz, "public", now), "public");
   };
@@ -510,7 +535,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     session.revealedQuestionIndexes ??= new Set<number>();
     session.revealedQuestionIndexes.add(session.currentQuestionIndex);
   };
-  const preserveOpening = () => {
+  const preserveOpening = (stillClosed = false) => {
     const q = questionAt(session, quiz);
     if (!q) throw new EngineCommandError("Question not found.");
     session.questionTiming ??= {};
@@ -520,9 +545,36 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       restarts: [],
     };
     if (session.policy) { session.releasedQuestionIndexes ??= new Set<number>(); session.releasedQuestionIndexes.add(session.currentQuestionIndex); }
+    // Answers open again, so an earlier close no longer holds.
+    if (!stillClosed) delete timing.closed;
     session.questionStartedAt = timing.startedAt;
     session.questionDeadlineAt = timing.deadlineAt;
     session.closedByTimer = false;
+  };
+  // Only a session with a stored item order can return to a question that was left before its reveal.
+  assertOrderedPolicy(session, quiz);
+  const ordered = quiz.itemOrder !== undefined && !isSelfPaced(session);
+  const leaveClosed = () => {
+    if (!(ordered || options.rememberClosed && !isSelfPaced(session)) || session.state !== "QUESTION_CLOSED") return;
+    // A record without a clock still remembers that the question was closed.
+    session.questionTiming ??= {};
+    const timing = session.questionTiming[String(session.currentQuestionIndex)] ??= { startedAt: now, deadlineAt: null, restarts: [] };
+    timing.closed = session.closedByTimer ? "timer" : "presenter";
+  };
+  /** Shows a question again as closed when it was left closed, or its time ran out meanwhile. */
+  const arriveClosed = (): boolean => {
+    const index = session.currentQuestionIndex, timing = session.questionTiming?.[String(index)];
+    if (!ordered || !timing || isSlideType(getQuestionType(questionAt(session, quiz))) || session.revealedQuestionIndexes?.has(index)
+      || !(timing.closed || (timing.deadlineAt !== null && now >= timing.deadlineAt))) return false;
+    preserveOpening(true);
+    session.state = "QUESTION_CLOSED";
+    session.closedByTimer = timing.closed !== "presenter";
+    openContext(); emitClosed(); emitCount();
+    return true;
+  };
+  const emitClosed = () => {
+    emit(SocketEvents.QUESTION_CLOSE, closePayload(session)); state();
+    emit(SocketEvents.RESULTS_DISTRIBUTION, { questionIndex: session.currentQuestionIndex, distribution: getDistribution(session, session.currentQuestionIndex) }, publicResultsHidden(session, now) ? "control" : "staff");
   };
   if (session.resultScope && ["configurePolicy", "start", "next", "previous", "open", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "liveResults"].includes(command.type)) throw new EngineCommandError("Session has ended.");
   const availabilityPhase = sessionAvailabilityPhase(session, now);
@@ -583,21 +635,29 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (session.state !== "LOBBY") throw new EngineCommandError("The session has already started.");
       transition(session, "QUESTION_OPEN");
       if (session.policy) { session.policyFrozen = true; session.deckSnapshot = JSON.parse(JSON.stringify(quiz)) as Quiz; quiz = session.deckSnapshot; }
-      session.currentQuestionIndex = 0;
+      session.currentQuestionIndex = itemOrder(quiz)[0];
       preserveOpening();
       openContext(); state();
       if (!isSlideType(getQuestionType(questionAt(session, quiz)))) emitCount();
       break;
     case "previous": {
-      const prev = session.currentQuestionIndex - 1;
+      const prev = itemBeside(quiz, session.currentQuestionIndex, -1);
       if (session.state === "LOBBY") throw new EngineCommandError("Start the session before going back.");
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
-      if (prev < 0) throw new EngineCommandError("Already at the first item");
+      if (prev === undefined) throw new EngineCommandError("Already at the first item");
+      leaveClosed();
       session.currentQuestionIndex = prev;
-      session.state = isSelfPaced(session) || isSlideType(getQuestionType(questionAt(session, quiz))) ? "QUESTION_OPEN" : "REVEAL";
+      if (arriveClosed()) break;
+      // An item added or moved behind the current one may never have been revealed.
+      // Going back to it opens it, as Next does, and must not show its answer.
+      const opens = isSelfPaced(session) || isSlideType(getQuestionType(questionAt(session, quiz)));
+      const unrevealed = !opens && ordered && !session.revealedQuestionIndexes?.has(prev);
+      session.state = opens || unrevealed ? "QUESTION_OPEN" : "REVEAL";
       if (session.state === "QUESTION_OPEN") {
         preserveOpening();
         openContext(); state();
+        // The page replaces the counts of the item it came from.
+        if (quiz.itemOrder !== undefined && !isSlideType(getQuestionType(questionAt(session, quiz)))) emitCount();
       } else {
         session.questionStartedAt = session.questionTiming?.[String(prev)]?.startedAt;
         session.questionDeadlineAt = session.questionTiming?.[String(prev)]?.deadlineAt;
@@ -606,8 +666,8 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       break;
     }
     case "next": {
-      const next = session.currentQuestionIndex + 1;
-      if (next >= quiz.questions.length) throw new EngineCommandError("No more questions");
+      const next = itemBeside(quiz, session.currentQuestionIndex, 1);
+      if (next === undefined) throw new EngineCommandError("No more questions");
       if (session.state === "LOBBY") throw new EngineCommandError("Start the session before advancing.");
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
       if (isSelfPaced(session)) session.state = "QUESTION_OPEN";
@@ -615,6 +675,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
         if (!isSlideType(getQuestionType(questionAt(session, quiz)))) throw new EngineCommandError("Close and reveal the current question before advancing.");
       } else transition(session, "QUESTION_OPEN");
       session.currentQuestionIndex = next;
+      if (arriveClosed()) break;
       if (!isSelfPaced(session) && !isSlideType(getQuestionType(questionAt(session, quiz))) && session.revealedQuestionIndexes?.has(next)) session.state = "REVEAL";
       if (session.state === "QUESTION_OPEN") {
         preserveOpening(); openContext(); state();
@@ -632,7 +693,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
         throw new EngineCommandError("Revealed questions cannot be reopened.");
       }
       transition(session, "QUESTION_OPEN");
-      if (session.currentQuestionIndex < 0) session.currentQuestionIndex = 0;
+      if (session.currentQuestionIndex < 0) session.currentQuestionIndex = itemOrder(quiz)[0];
       preserveOpening();
       openContext(); state();
       if (!isSlideType(getQuestionType(questionAt(session, quiz)))) emitCount();
@@ -643,7 +704,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
       if (availabilityPhase !== "active") throw new EngineCommandError("Availability ended. Extend & reopen or deliberately End to show results.");
       if (!session.policy) throw new EngineCommandError("Legacy sessions cannot re-run questions.");
-      const index = command.questionIndex, target = Number.isSafeInteger(index) ? quiz.questions[index] : undefined;
+      const index = command.questionIndex, target = Number.isSafeInteger(index) ? shownItem(quiz, index) : undefined;
       if (!target) throw new EngineCommandError("Question not found.");
       if (isSlideType(getQuestionType(target))) throw new EngineCommandError("Slides have no answers to re-run.");
       const selfPaced = isSelfPaced(session);
@@ -710,8 +771,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       }
       transition(session, "QUESTION_CLOSED");
       session.closedByTimer = command.type === "timeout";
-      emit(SocketEvents.QUESTION_CLOSE, closePayload(session)); state();
-      emit(SocketEvents.RESULTS_DISTRIBUTION, { questionIndex: session.currentQuestionIndex, distribution: getDistribution(session, session.currentQuestionIndex) }, publicResultsHidden(session, now) ? "control" : "staff");
+      emitClosed();
       break;
     case "reveal":
       if (isSelfPaced(session)) throw new EngineCommandError("Self-paced results remain hidden until End.");
@@ -739,14 +799,18 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       break;
     case "leaderboardShow":
       if (isSelfPaced(session)) { emitLeaderboard(); break; }
-      if (session.state === "QUESTION_CLOSED") transition(session, "REVEAL");
+      // An ordered session reveals an answer only through Reveal.
+      if (session.state === "QUESTION_CLOSED" && !ordered) transition(session, "REVEAL");
+      if (ordered && session.state === "REVEAL" && !boardAnswers(session, quiz).size) throw new EngineCommandError("Reveal a scored question before showing the leaderboard.");
       transition(session, "LEADERBOARD");
       review();
       emitLeaderboard(); state(false);
       break;
     case "leaderboardHide":
       if (isSelfPaced(session)) break;
-      if (session.currentQuestionIndex >= quiz.questions.length - 1) break;
+      if (ordered && session.state !== "LEADERBOARD") throw new EngineCommandError("The leaderboard is not showing.");
+      // An item can be added before the last one while its leaderboard shows, so an ordered session can always go back to it.
+      if (!ordered && itemBeside(quiz, session.currentQuestionIndex, 1) === undefined) break;
       transition(session, "REVEAL");
       review();
       openContext(); emitReveal(); state();
@@ -814,7 +878,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       const seat = session.participants.get(studentId);
       if (seat && ((session.policy && !sessionToken) || (sessionToken !== undefined && sessionToken !== seat.sessionToken))) { reject(SEAT_IN_USE_MESSAGE); break; }
       if (!isSelfPaced(session) && payload.questionIndex !== session.currentQuestionIndex) { reject(`Question index mismatch: expected ${session.currentQuestionIndex}, got ${payload.questionIndex}.`); break; }
-      const q = quiz.questions[payload.questionIndex];
+      const q = shownItem(quiz, payload.questionIndex);
       if (!q) { reject(`Question ${session.currentQuestionIndex + 1} not found.`); break; }
       const attempt = payload.attempt === undefined ? 1 : payload.attempt;
       if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt !== currentAttempt(session, payload.questionIndex)) { reject("This question is on a different attempt. Refresh it and answer again."); break; }
@@ -864,7 +928,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       if (command.role !== "control") throw new EngineCommandError("Only the presenter can show or hide live results.");
       if (session.state === "ENDED") throw new EngineCommandError("Session has ended.");
       const { questionIndex, visible } = command;
-      if (!Number.isInteger(questionIndex) || getQuestionType(quiz.questions[questionIndex]) !== "poll") throw new EngineCommandError("live-results only applies to polls");
+      if (!Number.isInteger(questionIndex) || getQuestionType(shownItem(quiz, questionIndex)) !== "poll") throw new EngineCommandError("live-results only applies to polls");
       if (typeof visible !== "boolean") throw new EngineCommandError("Send visible as true or false.");
       session.liveResultsOverrides ??= {};
       session.liveResultsOverrides[String(questionIndex)] = visible;
@@ -875,7 +939,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     case "responsesVisibility": {
       if (command.role !== "control") throw new EngineCommandError("Only the presenter can hide or show responses.");
       const { questionIndex, hidden } = command;
-      const question = quiz.questions[questionIndex];
+      const question = shownItem(quiz, questionIndex);
       if (!Number.isInteger(questionIndex) || !question || !isOpenResponseQuestion(question)) throw new EngineCommandError("That question has no open responses.");
       if (typeof hidden !== "boolean") throw new EngineCommandError("Send hidden as true or false.");
       const responses = getOpenResponses(session, questionIndex);
@@ -1002,7 +1066,7 @@ function snapshotMessages(session: Session, quiz: Quiz, now: number, audience: A
     emit(SocketEvents.QUESTION_OPEN, payload);
     if (view === "control" || !publicResultsHidden(session, now)) emit(SocketEvents.RESULTS_REVEAL, revealPayload(session, quiz, view, now));
     if (staff) emitCount();
-  } else if (session.state === "LEADERBOARD" && (view === "control" || !publicResultsHidden(session, now)) && (!session.policy || getSessionScoredQuestionCount(session, quiz) > 0)) emit(SocketEvents.LEADERBOARD_UPDATE, leaderboardPayload(session, quiz, payloadView, now));
+  } else if (session.state === "LEADERBOARD" && (view === "control" || !publicResultsHidden(session, now)) && (!session.policy || boardAnswers(session, quiz).size > 0)) emit(SocketEvents.LEADERBOARD_UPDATE, leaderboardPayload(session, quiz, payloadView, now));
   // Self-paced voters may be on a different released item from the presenter.
   const indexes = isSelfPaced(session) && view !== "display" ? releasedQuestionIndexes(session, quiz) : [session.currentQuestionIndex];
   for (const index of indexes) {

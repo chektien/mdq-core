@@ -1,6 +1,6 @@
-import { activeSubmission, activeSubmissions, activeSubmissionsFor, activeSubmissionsOf, currentAttempt, normalizeAttemptState } from "./attempts";
+import { activeSubmission, activeSubmissions, activeSubmissionsFor, activeSubmissionsOf, archivedAttempts, currentAttempt, normalizeAttemptState } from "./attempts";
 import { availabilityPayload, sessionAvailabilityPhase } from "./availability";
-import { isSlideType, parseDeckPalette } from "@mdq/shared";
+import { isSlideType, itemOrder, itemPosition, parseDeckPalette } from "@mdq/shared";
 import {
   Session,
   SessionState,
@@ -83,6 +83,23 @@ function restoreSessionValue(value: unknown): unknown {
   return restored;
 }
 
+/**
+ * An order may leave out only an item nobody has met and nothing is set on. A
+ * session that still names one it leaves out, or one that does not exist, is
+ * damaged. A caller that adds stored answers after deserializeSession checks again.
+ */
+export function assertUsedItemsShown(session: Session): void {
+  const quiz = session.deckSnapshot;
+  if (!quiz?.itemOrder) return;
+  const used = [...(session.releasedQuestionIndexes ?? []), ...(session.revealedQuestionIndexes ?? []), ...(session.resultScope?.releasedQuestionIndexes ?? []), ...(session.resultScope?.scoredQuestionIndexes ?? []),
+    // Every kept answer, whether or not it still counts.
+    ...[...session.submissions, ...archivedAttempts(session).flatMap((attempt) => [attempt, ...attempt.submissions])].map((entry) => entry.questionIndex),
+    ...[session.questionTiming, session.questionAttempts, session.liveResultsOverrides, session.hiddenResponses, session.shownResponses].flatMap((map) => Object.keys(map ?? {}).map(Number))];
+  // -1 is a session that shows no item yet.
+  if (session.currentQuestionIndex !== -1) used.push(session.currentQuestionIndex);
+  if (used.some((index) => itemPosition(quiz, index) < 0)) throw new RangeError("The item order leaves out an item that was used.");
+}
+
 /** Restore a session previously returned by serializeSession. */
 export function deserializeSession(json: string): Session {
   const session = restoreSessionValue(JSON.parse(json)) as Session;
@@ -91,10 +108,13 @@ export function deserializeSession(json: string): Session {
   if (session.deckSnapshot) {
     const palette = parseDeckPalette(session.deckSnapshot.palette);
     if (palette) session.deckSnapshot.palette = palette;
+    // A damaged order is refused here, so no reader ever has to guess one.
+    itemOrder(session.deckSnapshot);
   }
   // A session saved before public keys and labels existed gets them now.
   ensureParticipantIdentity(session);
   normalizeAttemptState(session);
+  assertUsedItemsShown(session);
   return session;
 }
 

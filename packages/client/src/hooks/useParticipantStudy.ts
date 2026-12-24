@@ -59,7 +59,10 @@ export function useParticipantStudy(sessionId: string | null, sock: UseSocketRet
     const current = sock.currentQuestion;
     if (!current || list.some(item => item.questionIndex === current.questionIndex && ((item.attempt ?? 1) > (current.attempt ?? 1)
       || ((item.attempt ?? 1) === (current.attempt ?? 1) && (item.contentVersion ?? -1) > (current.contentVersion ?? -1))))) return list;
-    return [...list.filter(item => item.questionIndex !== current.questionIndex), current].sort((a, b) => a.questionIndex - b.questionIndex);
+    // Every place comes from the same list. An opening that has not heard of a move would sort against it.
+    const listed = list.find(item => item.questionIndex === current.questionIndex);
+    const shown = listed?.itemPosition === undefined ? current : { ...current, itemPosition: listed.itemPosition, questionNumber: listed.questionNumber, questionTotal: listed.questionTotal };
+    return [...list.filter(item => item.questionIndex !== current.questionIndex), shown].sort((a, b) => (a.itemPosition ?? a.questionIndex) - (b.itemPosition ?? b.questionIndex));
   }, [data, sock.currentQuestion]);
   const selectedNavigation = navigation?.seatKey === seatKey ? navigation : restoredNavigation;
   const following = !canBrowse || selectedNavigation?.index == null || !items.some(item => item.questionIndex === selectedNavigation.index);

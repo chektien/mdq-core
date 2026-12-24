@@ -1,4 +1,4 @@
-import { Quiz, Question, QuestionType } from "@mdq/shared";
+import { itemOrder, Quiz, Question, QuestionType } from "@mdq/shared";
 
 export function getQuestionType(question: Question | null | undefined): QuestionType {
   if (!question) {
@@ -25,14 +25,15 @@ export function isScoredQuestion(question: Question | null | undefined): boolean
 
 export function buildScoredCorrectAnswersMap(quiz: Quiz): Map<number, string[]> {
   const correctAnswersMap = new Map<number, string[]>();
-  quiz.questions.forEach((question, index) => {
-    if (isScoredQuestion(question)) {
-      correctAnswersMap.set(index, question.correctOptions);
+  // In the order items are shown, so lists made from its keys are too.
+  for (const index of itemOrder(quiz)) {
+    if (isScoredQuestion(quiz.questions[index])) {
+      correctAnswersMap.set(index, quiz.questions[index].correctOptions);
     }
-  });
+  }
   return correctAnswersMap;
 }
 
 export function getScoredQuestionCount(quiz: Quiz): number {
-  return quiz.questions.filter((question) => isScoredQuestion(question)).length;
+  return itemOrder(quiz).filter((index) => isScoredQuestion(quiz.questions[index])).length;
 }

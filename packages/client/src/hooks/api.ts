@@ -86,6 +86,8 @@ export interface CreateSessionResponse {
   theme: DeckTheme;
   palette: DeckPalette;
   questionHeadings: string[];
+  /** The session's stored item order, as indexes into the item lists. Absent means their own order. */
+  itemOrder?: readonly number[];
   questionSummaries: QuestionSummary[];
   /** False when the deck turns Student IDs off, so the name is the ID. Absent means true. */
   studentIds?: boolean;
@@ -107,6 +109,8 @@ export interface SessionRestoreResponse {
   currentQuestionIndex: number;
   questionCount: number;
   questionHeadings: string[];
+  /** The session's stored item order, as indexes into the item lists. Absent means their own order. */
+  itemOrder?: readonly number[];
   questionSummaries: QuestionSummary[];
   /** False when the deck turns Student IDs off, so the name is the ID. Absent means true. */
   studentIds?: boolean;
@@ -126,6 +130,8 @@ export interface PresentationSessionResponse {
   state: string;
   questionCount: number;
   questionHeadings: string[];
+  /** The session's stored item order, as indexes into the item lists. Absent means their own order. */
+  itemOrder?: readonly number[];
   questionSummaries: QuestionSummary[];
   accessInfo: AccessInfo;
 }

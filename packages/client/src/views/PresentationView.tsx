@@ -21,6 +21,7 @@ import SlideBackgroundLayer from "../components/SlideBackgroundLayer";
 import { getQuestionModeText } from "../questionMode";
 import { closedLabel as closedLabelFor, positionLabel as positionLabelFor } from "../instructorText";
 import { applyClientPalette, applyClientTheme } from "../theme";
+import { presenterPlace } from "../presenterPlace";
 
 const EMPTY_QUESTION_HEADINGS: string[] = [];
 
@@ -98,6 +99,7 @@ export default function PresentationView({
   const accessInfo = meta?.accessInfo || null;
   const questionHeadings = meta?.questionHeadings || EMPTY_QUESTION_HEADINGS;
   const totalQuestions = meta?.questionCount || 0;
+  const itemOrder = meta?.itemOrder;
   const currentQuestion = sock.currentQuestion as QuestionState | null;
   const reveal = sock.reveal as RevealState | null;
   const currentReveal =
@@ -115,8 +117,9 @@ export default function PresentationView({
 
   const nextHeading = useMemo(() => {
     if (!currentQuestion) return null;
-    return questionHeadings[currentQuestion.questionIndex + 1] || null;
-  }, [currentQuestion, questionHeadings]);
+    const { next } = presenterPlace(itemOrder, totalQuestions, currentQuestion.questionIndex, []);
+    return next === null ? null : questionHeadings[next] || null;
+  }, [currentQuestion, itemOrder, questionHeadings, totalQuestions]);
   const isSlideDisplay = isSlideType(currentQuestion?.questionType) && !currentReveal && (state === "QUESTION_OPEN" || state === "QUESTION_CLOSED");
   const isQuizSurfaceDisplay = !!currentQuestion && !isSlideType(currentQuestion.questionType) && state !== "LEADERBOARD";
   const isLeaderboardDisplay = state === "LEADERBOARD";

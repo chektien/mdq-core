@@ -120,6 +120,8 @@ export interface PresenterNavContext {
   /** Ends of the review list when reviewing, otherwise ends of the deck. */
   isFirst: boolean;
   isLast: boolean;
+  /** The final leaderboard offers Review Final. False when it goes back to the deck instead. */
+  reviewsFinal?: boolean;
   loading: boolean;
   waitingReason: string | null;
   revealActionLabel: string;
@@ -127,7 +129,7 @@ export interface PresenterNavContext {
 
 /** Explains a blocked direction using the same state and positions as the buttons. */
 export function navBlockedReason(direction: PresenterDirection, context: PresenterNavContext): string | null {
-  const { state, selfPaced, liveIsSlide, isReviewing, isFirst, isLast, loading, waitingReason, revealActionLabel } = context;
+  const { state, selfPaced, liveIsSlide, isReviewing, isFirst, isLast, reviewsFinal = isLast, loading, waitingReason, revealActionLabel } = context;
   // Leaderboard has no Prev/Next, including when Review Final opens review.
   if (state === "LEADERBOARD" && isReviewing) return "Press Back to Live to return to the leaderboard.";
   // Review buttons move through the local cache even while offline or busy.
@@ -141,7 +143,7 @@ export function navBlockedReason(direction: PresenterDirection, context: Present
   if (state === "LOBBY") return "Press Start Session to begin.";
   if (state === "ENDED") return "The session has ended.";
   if (state === "LEADERBOARD") {
-    return isLast ? "Press Review Final to review the final question." : "Press Back to Quiz to continue.";
+    return reviewsFinal ? "Press Review Final to review the final question." : "Press Back to Quiz to continue.";
   }
   if (direction === "previous") {
     return isFirst ? liveIsSlide ? "This is the first slide." : "This is the first question." : null;

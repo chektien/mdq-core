@@ -355,6 +355,8 @@ export interface QuestionOpenPayload {
   /** Optional host content version. Participants echo it with the displayed item's answer. */
   contentVersion?: number;
   questionIndex: number;
+  /** Where the item is shown, from 0. Sent only in a session with a stored item order. Otherwise it is `questionIndex`. */
+  itemPosition?: number;
   topic: string;
   text: string; // rendered HTML
   questionType?: QuestionType;
@@ -662,7 +664,59 @@ export interface Quiz {
   /** Those settings as CSS custom properties for the slide surface. Absent when the header has none. */
   style?: DeckStyle;
   questions: Question[];
+  /**
+   * The order items are shown in, as indexes into `questions`. Absent means the
+   * array's own order. An adapter sets it when it adds, moves or removes items
+   * in a running session: an item then keeps its index, so answers, timing and
+   * reveals stay with it, and only its position changes. An index the order
+   * leaves out is an item that was removed before anyone saw it. It has no
+   * position and is never shown, released or counted. An order is replaced as a
+   * whole: reading one freezes it.
+   */
+  itemOrder?: readonly number[];
   sourceFile: string;
+}
+
+/** True when `order` names at least one of `count` items, and none of them twice. */
+export function isItemOrder(order: unknown, count: number): order is readonly number[] {
+  return Array.isArray(order) && order.length > 0 && order.length <= count && new Set(order).size === order.length
+    && Array.from(order).every((index) => Number.isInteger(index) && index >= 0 && index < count);
+}
+
+type OrderedDeck = Pick<Quiz, "questions" | "itemOrder">;
+/** The place of every item, by its index, for the deck size it was checked against. Kept with its order, which is frozen when it is first read. */
+const itemPlaces = new WeakMap<readonly number[], { count: number; places: (number | undefined)[] }>();
+
+/**
+ * Item indexes in the order they are shown. A present but damaged order throws:
+ * guessing one could show an item, or its answer, too early.
+ */
+export function itemOrder(quiz: OrderedDeck): readonly number[] {
+  const order = quiz.itemOrder, count = quiz.questions.length;
+  if (order === undefined) return quiz.questions.map((_, index) => index);
+  if (itemPlaces.get(order)?.count === count) return order;
+  if (!isItemOrder(order, count)) throw new RangeError("Invalid item order.");
+  const places: (number | undefined)[] = [];
+  order.forEach((index, place) => { places[index] = place; });
+  itemPlaces.set(Object.freeze(order), { count, places });
+  return order;
+}
+
+/** Where an item is shown, from 0, or -1 when it is not. */
+export function itemPosition(quiz: OrderedDeck, index: number): number {
+  if (quiz.questions[index] === undefined) return -1;
+  return quiz.itemOrder === undefined ? index : itemPlaces.get(itemOrder(quiz))!.places[index] ?? -1;
+}
+
+/** How many items are shown. */
+export const itemCount = (quiz: OrderedDeck): number => quiz.itemOrder === undefined ? quiz.questions.length : itemOrder(quiz).length;
+
+/** The index of the item `step` places from the one at `index`, or undefined past either end. */
+export function itemBeside(quiz: OrderedDeck, index: number, step: 1 | -1): number | undefined {
+  const from = itemPosition(quiz, index), place = from + step;
+  // From before the first item (index -1), a step forward is the first item. An item that is not shown has no neighbours.
+  if (from < 0 && index >= 0 || place < 0 || place >= itemCount(quiz)) return undefined;
+  return quiz.itemOrder === undefined ? place : itemOrder(quiz)[place];
 }
 
 export type SessionMode = "strict" | "open";
@@ -742,6 +796,11 @@ export interface QuestionTiming {
   restarts: { restartedAt: number; previousStartedAt: number; previousDeadlineAt: number | null }[];
   /** Explicit restart invalidates fair time-based comparisons; legacy ranking is unchanged. */
   timingFairnessInvalidated?: true;
+  /**
+   * How this opening was closed, kept when the presenter goes back from a closed
+   * question before revealing it. Written only with a stored item order, or for a host that may add one.
+   */
+  closed?: "presenter" | "timer";
 }
 
 /** An earlier question attempt, retained independently of the active answers. */

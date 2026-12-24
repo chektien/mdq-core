@@ -59,6 +59,31 @@ describe("a page across a re-run", () => {
     return fetched(data);
   };
 
+  it("keeps the current item in its place when items were moved, and follows a later move without losing the draft", async () => {
+    // Shown as 2, 0, 1. The presenter's current item is 2.
+    const at = (questionIndex: number, itemPosition: number, questionNumber = itemPosition + 1, questionTotal = 3) => ({ ...opening(questionIndex), itemPosition, questionNumber, questionTotal });
+    const first = await start(studyData([at(2, 0), at(0, 1), at(1, 2)], [], true), at(2, 0));
+    expect(first.study.items.map(item => item.questionIndex)).toEqual([2, 0, 1]);
+    first.study.setDraft({ selectedOptions: ["B"] });
+    // Item 3 is added first, so every place moves by one. The opening is otherwise the same.
+    const moved = receive("question:open", at(2, 1, 2, 4));
+    expect(moved.sock.currentQuestion).toMatchObject({ questionIndex: 2, itemPosition: 1, questionNumber: 2, questionTotal: 4 });
+    const again = await fetched(studyData([at(3, 0, 1, 4), at(2, 1, 2, 4), at(0, 2, 3, 4), at(1, 3, 4, 4)], [], true));
+    expect(again.study.items.map(item => item.questionIndex)).toEqual([3, 2, 0, 1]);
+    expect(again.study.draft?.selectedOptions).toEqual(["B"]);
+  });
+  it("takes every place from the refreshed list when the current item's opening has not heard of the move", async () => {
+    const at = (questionIndex: number, itemPosition: number) => ({ ...opening(questionIndex), itemPosition, questionNumber: itemPosition + 1, questionTotal: 3 });
+    await start(studyData([at(0, 0), at(1, 1), at(2, 2)], [], true), at(0, 0));
+    render().study.refresh(); render();
+    const moved = await fetched(studyData([at(1, 0), at(2, 1), at(0, 2)], [], true));
+    expect(moved.study.items.map(item => [item.questionIndex, item.itemPosition, item.questionNumber])).toEqual([[1, 0, 1], [2, 1, 2], [0, 2, 3]]);
+  });
+  it("keeps the same opening object when nothing about its place changed", async () => {
+    const before = (await start()).sock.currentQuestion;
+    expect(receive("question:open", opening()).sock.currentQuestion).toBe(before);
+  });
+
   it.each(["session", "seat"] as const)("changing the %s before an opening preserves the destination draft bytes", async change => {
     await start(studyData([opening(0, 2)], [], true), opening(0, 2));
     let sessionId = "sample-session";
