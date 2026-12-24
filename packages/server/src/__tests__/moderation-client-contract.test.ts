@@ -59,7 +59,7 @@ describe("open response moderation in the client", () => {
       expect(sent).toEqual([{ questionIndex: 2, publicKey: "a", hidden: false, reviewed: "First" }, { questionIndex: 2, publicKey: "b", hidden: true },
         { questionIndex: 2, hidden: false, reviewed: { a: "First", c: "Third" } }, { questionIndex: 2, hidden: true }]);
     } finally { global.fetch = fetched; page.window = before; }
-    expect(list).toContain("onSetAllHidden(false, read())");
+    expect(list).toContain("onSetAllHidden(false, responses)");
   });
 
   it("links to the results download from the ended screen and the live controls", () => {
