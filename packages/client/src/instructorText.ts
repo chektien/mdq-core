@@ -1,14 +1,21 @@
 /** Small pieces of presenter-facing wording that more than one view uses. */
-import type { QuestionType } from "@mdq/shared";
-
 export function answeredLabel(submitted: number, _total: number): string {
   return `${submitted} answered`;
 }
 
-export function restartCountdownDetail(question: { questionType: QuestionType; isPoll: boolean }, speedRanking: boolean): string | null {
-  return speedRanking && question.questionType === "multiple_choice" && !question.isPoll
-    ? "Ties will no longer use answer speed"
-    : null;
+/** A new clock on any question, scored or not, ranks the whole session by correct answers alone. */
+export function restartCountdownDetail(speedRanking: boolean): string | null {
+  return speedRanking ? "Ties will no longer use answer speed" : null;
+}
+
+/** Who sets the pace of a session, as the presenter chose it. */
+export function pacingLabel(selfPaced: boolean): string {
+  return selfPaced ? "Self-paced" : "Presenter-paced";
+}
+
+/** What opening a closed question again does, beyond taking answers. */
+export function reopenDetail(question: { timeLimitSec: number | null }, speedRanking: boolean): string | null {
+  return [question.timeLimitSec !== null && question.timeLimitSec > 0 ? "Full time again" : null, restartCountdownDetail(speedRanking)].filter(Boolean).join(". ") || null;
 }
 
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {

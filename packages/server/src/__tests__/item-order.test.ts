@@ -262,14 +262,37 @@ describe("an item placed behind the current one", () => {
       for (const [type, at] of [["start", 1000], ["next", 2000], ["close", 3000], ["previous", 4000]] as const) session = apply(session, before, { type } as Command, at, { rememberClosed }).session;
       expect(session.questionTiming!["1"].closed).toBe(rememberClosed ? "presenter" : undefined);
       expect(apply({ ...session, deckSnapshot: after }, after, { type: "next" }, 5000).session.state).toBe(rememberClosed ? "QUESTION_CLOSED" : "QUESTION_OPEN");
-      // Without an order it behaves as it always has.
-      expect(apply(session, before, { type: "next" }, 5000, { rememberClosed }).session.state).toBe("QUESTION_OPEN");
+      // Without an order it stays closed as well, but only when the host asked for it.
+      expect(apply(session, before, { type: "next" }, 5000, { rememberClosed }).session.state).toBe(rememberClosed ? "QUESTION_CLOSED" : "QUESTION_OPEN");
     }
+  });
+  it.each([["the presenter closed it", true, 5000, false], ["its time ran out meanwhile", false, 22000, true]] as const)("stays closed without an order when the host asked for it and %s, and can still be revealed", (_, close, at, byTimer) => {
+    const quiz = quizOf([0, 1, 6]), run = (from: Session, type: string, now: number, rememberClosed = true) => apply(from, quiz, { type } as Command, now, { rememberClosed });
+    let session = run(run(sessionOf("presenter-paced"), "start", 1000).session, "next", 2000).session;
+    if (close) session = run(session, "close", 3000).session;
+    session = run(session, "previous", 4000).session;
+    const back = run(session, "next", at);
+    expect(back.session).toMatchObject({ currentQuestionIndex: 1, state: "QUESTION_CLOSED", closedByTimer: byTimer });
+    expect(back.nextDeadline).toBeNull();
+    const late = apply(back.session, quiz, { type: "answerSubmit", studentId: "ann", sessionToken: "token", payload: { questionIndex: 1, selectedOptions: ["A"] } }, at + 1, { rememberClosed: true });
+    expect(late.session.submissions).toEqual([]);
+    const revealed = run(late.session, "reveal", at + 2).session;
+    expect(revealed.state).toBe("REVEAL");
+    // Once revealed it shows its result on return, as it always did.
+    expect(run(run(revealed, "previous", at + 3).session, "next", at + 4).session.state).toBe("REVEAL");
+    // A question that is still open and in time stays open.
+    if (!close) expect(run(session, "next", 21999)).toMatchObject({ nextDeadline: 22000, session: { state: "QUESTION_OPEN" } });
+  });
+  it("leaves self-paced sessions alone when the host asked to keep closed questions closed", () => {
+    const quiz = quizOf([0, 1, 6]), session = apply(apply(sessionOf("self-paced"), quiz, { type: "start" }, 1000).session, quiz, { type: "next" }, 2000).session;
+    for (const type of ["next", "previous"]) expect(JSON.stringify(serializeSession(apply(session, quiz, { type } as Command, 5000, { rememberClosed: true }).session))).toBe(JSON.stringify(serializeSession(apply(session, quiz, { type } as Command, 5000).session)));
   });
   it("is open after a first order when the presenter had opened it again", () => {
     const before = quizOf([0, 1, 6]), after = quizOf([0, 1, 6, 4], [0, 1, 3, 2]), options = { rememberClosed: true };
     let session = sessionOf("presenter-paced");
     for (const [type, at] of [["start", 1000], ["next", 2000], ["close", 3000], ["previous", 4000], ["next", 5000]] as const) session = apply(session, before, { type } as Command, at, options).session;
+    expect(session).toMatchObject({ state: "QUESTION_CLOSED" });
+    session = apply(session, before, { type: "rerun", role: "control", questionIndex: 1 }, 5500, options).session;
     expect(session).toMatchObject({ state: "QUESTION_OPEN" });
     expect(session.questionTiming!["1"].closed).toBeUndefined();
     session = { ...session, deckSnapshot: after };

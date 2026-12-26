@@ -13,6 +13,7 @@ import {
   getActiveSessions,
   getDistribution,
   getOpenResponses,
+  MAX_TIMER_MS,
 } from "./session";
 import { parseQuizMarkdown } from "./parser";
 import { publicResultsHidden, releasedQuestionIndexes, getSessionScoredQuestionCount, effectiveRanking, sessionPolicy } from "./policy";
@@ -140,6 +141,8 @@ const MAX_PUBLIC_KEY_LENGTH = 128;
 export function createApp(quizDirOrOpts?: string | AppOptions) {
   const app = express();
   app.use(cors());
+  // Show all carries the words the presenter read, up to 1,000 characters from everyone in the room.
+  app.use(API.SESSION_RESPONSES_VISIBILITY, express.json({ limit: "4mb" }));
   app.use(express.json());
   /**
    * True only for a request that proved it is the instructor: a login is
@@ -400,7 +403,8 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
         onMessages?.(current, current.sessionId, result);
         scheduleAvailability(current);
       }
-    }, Math.max(0, alarm.dueAt - Date.now()));
+    // Node fires a longer timer at once. An early one finds nothing due and sets the next.
+    }, Math.min(MAX_TIMER_MS, Math.max(0, alarm.dueAt - Date.now())));
     timer.unref();
     availabilityTimers.set(session.sessionId, timer);
   }
@@ -848,6 +852,7 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
     { path: API.SESSION_PREV, type: "previous" },
     { path: API.SESSION_NEXT, type: "next" },
     { path: API.SESSION_CLOSE, type: "close" },
+    { path: API.SESSION_REOPEN, type: "reopen" },
     { path: API.SESSION_RESTART_COUNTDOWN, type: "restartCountdown" },
     { path: API.SESSION_REVEAL, type: "reveal" },
     { path: API.SESSION_END, type: "end" },
@@ -866,15 +871,16 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
           let command: Command = action.type === "restartCountdown" ? { type: "restartCountdown", role: "control" }
             : action.type === "end" ? { type: "end", discloseResults: req.body?.discloseResults !== false }
             : { type: action.type } as Command;
-          if (action.type === "close") {
+          if (action.type === "close" || action.type === "reopen") {
             const { questionIndex, startedAt } = req.body ?? {};
             if ((questionIndex !== undefined && (!Number.isInteger(questionIndex) || questionIndex < 0))
               || (startedAt !== undefined && (typeof startedAt !== "number" || !Number.isFinite(startedAt) || startedAt < 0))) {
               return res.status(400).json({ error: "Send a valid questionIndex and startedAt." });
             }
-            command = { type: "close", questionIndex, startedAt };
+            command = action.type === "close" ? { type: "close", questionIndex, startedAt } : { type: "reopen", role: "control", questionIndex, startedAt };
           }
-          const result = apply(current, quiz, command, Date.now());
+          // A question the presenter closed stays closed when they come back to it. Open Again opens it.
+          const result = apply(current, quiz, command, Date.now(), { rememberClosed: true });
           if (action.type === "close" && result.messages.length === 0) {
             return res.json({ state: current.state, questionIndex: current.currentQuestionIndex });
           }
@@ -917,12 +923,12 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
     withSession(req, res, (session) => {
       const quiz = getQuizForSession(session);
       if (!quiz) return res.status(500).json({ error: "Quiz data not found" });
-      const { questionIndex, publicKey, hidden } = (req.body ?? {}) as Partial<ResponseVisibilityRequest>;
-      if (!Number.isInteger(questionIndex) || typeof publicKey !== "string" || !publicKey || typeof hidden !== "boolean") {
+      const { questionIndex, publicKey, hidden, reviewed } = (req.body ?? {}) as Partial<ResponseVisibilityRequest>;
+      if (!Number.isInteger(questionIndex) || typeof publicKey !== "string" || !publicKey || typeof hidden !== "boolean" || (reviewed !== undefined && typeof reviewed !== "string")) {
         return res.status(400).json({ error: "Send questionIndex, publicKey and hidden." });
       }
       try {
-        const result = apply(session, quiz, { type: "responseVisibility", role: "control", questionIndex: questionIndex as number, publicKey, hidden }, Date.now());
+        const result = apply(session, quiz, { type: "responseVisibility", role: "control", questionIndex: questionIndex as number, publicKey, hidden, reviewed }, Date.now());
         Object.assign(session, result.session);
         storeSession(session);
         onMessages?.(session, req.params.id, result);
@@ -940,10 +946,10 @@ export function createApp(quizDirOrOpts?: string | AppOptions) {
     withSession(req, res, (session) => {
       const quiz = getQuizForSession(session);
       if (!quiz) return res.status(500).json({ error: "Quiz data not found" });
-      const { questionIndex, hidden } = (req.body ?? {}) as Partial<ResponsesVisibilityRequest>;
-      if (!Number.isInteger(questionIndex) || typeof hidden !== "boolean") return res.status(400).json({ error: "Send questionIndex and hidden." });
+      const { questionIndex, hidden, reviewed } = (req.body ?? {}) as Partial<ResponsesVisibilityRequest>;
+      if (!Number.isInteger(questionIndex) || typeof hidden !== "boolean" || (reviewed !== undefined && (typeof reviewed !== "object" || reviewed === null || Array.isArray(reviewed)))) return res.status(400).json({ error: "Send questionIndex and hidden." });
       try {
-        const result = apply(session, quiz, { type: "responsesVisibility", role: "control", questionIndex: questionIndex as number, hidden }, Date.now());
+        const result = apply(session, quiz, { type: "responsesVisibility", role: "control", questionIndex: questionIndex as number, hidden, reviewed }, Date.now());
         Object.assign(session, result.session);
         storeSession(session);
         onMessages?.(session, req.params.id, result);

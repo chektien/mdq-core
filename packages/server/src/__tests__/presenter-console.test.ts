@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { answeredLabel, restartCountdownDetail, closedLabel, formatRemaining, pluralize, positionLabel } from "../../../client/src/instructorText";
+import { answeredLabel, pacingLabel, reopenDetail, restartCountdownDetail, closedLabel, formatRemaining, pluralize, positionLabel } from "../../../client/src/instructorText";
 import { readShowStudentIds, saveShowStudentIds } from "../../../client/src/showStudentIds";
 import { shortTitle } from "../../../client/src/shortTitle";
 
@@ -22,14 +22,22 @@ describe("presenter wording", () => {
     expect(read("views/InstructorView.tsx").match(/answeredLabel\(sock.answerCount.submitted, sock.answerCount.total\)/g)).toHaveLength(2);
   });
 
-  it("warns about restart speed ranking only on scored questions", () => {
-    expect(restartCountdownDetail({ questionType: "multiple_choice", isPoll: false }, true)).toBe("Ties will no longer use answer speed");
-    expect(restartCountdownDetail({ questionType: "multiple_choice", isPoll: false }, false)).toBeNull();
-    expect(restartCountdownDetail({ questionType: "multiple_choice", isPoll: true }, true)).toBeNull();
-    for (const questionType of ["poll", "open_response", "slide", "cover"] as const) {
-      expect(restartCountdownDetail({ questionType, isPoll: questionType === "poll" }, true)).toBeNull();
-    }
-    expect(read("views/InstructorView.tsx")).toContain("detail: restartCountdownDetail(q, speedRanking)");
+  it("warns that a new clock ends speed ranking whenever the session still ranks by speed, on any question", () => {
+    expect(restartCountdownDetail(true)).toBe("Ties will no longer use answer speed");
+    expect(restartCountdownDetail(false)).toBeNull();
+    expect(reopenDetail({ timeLimitSec: 20 }, true)).toBe("Full time again. Ties will no longer use answer speed");
+    expect(reopenDetail({ timeLimitSec: 20 }, false)).toBe("Full time again");
+    expect(reopenDetail({ timeLimitSec: null }, true)).toBe("Ties will no longer use answer speed");
+    expect(reopenDetail({ timeLimitSec: null }, false)).toBeNull();
+    expect(read("views/InstructorView.tsx")).toContain("detail: restartCountdownDetail(speedRanking)");
+    expect(read("views/InstructorView.tsx")).toContain("detail: reopenDetail(q, speedRanking)");
+  });
+
+  it("names who sets the pace on the presenter's cards and never on the projector's", () => {
+    expect([pacingLabel(true), pacingLabel(false)]).toEqual(["Self-paced", "Presenter-paced"]);
+    const view = read("views/InstructorView.tsx");
+    expect(view.match(/pacingLabel=\{pacingLabel\(selfPaced\)\}/g)!.length).toBe(view.match(/participantCount=\{/g)!.length);
+    expect(read("views/PresentationView.tsx")).not.toContain("pacingLabel");
   });
 
   it("says what is left with the right plurals and no zero counts", () => {

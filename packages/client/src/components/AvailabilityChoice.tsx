@@ -7,6 +7,9 @@ export const AVAILABILITY_PRESETS = [
   { key: "4h", label: "4 hours", duration: 4 * 3_600_000 },
   { key: "24h", label: "24 hours", duration: 24 * 3_600_000 },
   { key: "3d", label: "3 days", duration: 72 * 3_600_000 },
+  { key: "7d", label: "1 week", duration: 7 * 24 * 3_600_000 },
+  { key: "30d", label: "1 month (30 days)", duration: 30 * 24 * 3_600_000 },
+  { key: "90d", label: "3 months (90 days)", duration: 90 * 24 * 3_600_000 },
 ] as const;
 export type AvailabilityChoice = { kind: "preset"; key: string } | { kind: "exact"; value: string };
 export function availabilityRequest(choice: AvailabilityChoice): { availableForMs: number } | { availableUntil: number } {
@@ -20,7 +23,7 @@ export function deadlineProblem(choice: AvailabilityChoice, now: number, previou
   const until = choiceDeadline(choice, now);
   if (!Number.isSafeInteger(until) || until <= now) return "Choose a time later than now.";
   if (previous !== undefined && until <= previous) return "Choose a time after the current end.";
-  if (until > now + MAX_SESSION_AVAILABILITY_MS) return "Choose a time within the next seven days.";
+  if (until > now + MAX_SESSION_AVAILABILITY_MS) return "Choose a time within the next 90 days.";
   if (choice.kind === "exact" && localAvailabilityInput(until) !== choice.value) return "This local time is unavailable. Choose another time.";
   return null;
 }
@@ -85,6 +88,6 @@ export default function AvailabilityChoiceControl({ choice, onChange, now, previ
     </div>}
     {problem ? <p role="alert">{problem}{choice.kind === "exact" && day === max.slice(0, 10) && ` Latest allowed is ${formatAvailabilityTime(latest)}.`}</p>
       : <p className="availability-preview">{extension ? "Until" : choice.kind === "preset" ? "Expected until" : "Until"} {formatAvailabilityTime(until)}{choice.kind === "exact" && until === latest && ", the latest allowed"}</p>}
-    {!extension && <p className="availability-preview">Up to seven days. Availability ending closes answers without showing results.</p>}
+    {!extension && <p className="availability-preview">Up to 90 days. Availability ending closes answers without showing results.</p>}
   </fieldset>;
 }

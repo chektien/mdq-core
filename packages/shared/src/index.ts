@@ -320,12 +320,16 @@ export interface ResponseVisibilityRequest {
   /** The `publicKey` of the response, as the instructor's payloads carry it. */
   publicKey: string;
   hidden: boolean;
+  /** The words the presenter read before showing it. Other words are refused, so an edit on its way is not shown unseen. */
+  reviewed?: string;
 }
 
 /** Show or hide all existing responses to the current item. Future responses keep the session default. */
 export interface ResponsesVisibilityRequest {
   questionIndex: number;
   hidden: boolean;
+  /** The words the presenter read, by `publicKey`, before showing them. A new or edited response stays as it was. */
+  reviewed?: Record<string, string>;
 }
 
 /** A session-only presenter override for a poll's live results. */
@@ -545,6 +549,7 @@ export const API = {
   SESSION_PREV: "/api/session/:id/prev",
   SESSION_NEXT: "/api/session/:id/next",
   SESSION_CLOSE: "/api/session/:id/close",
+  SESSION_REOPEN: "/api/session/:id/reopen",
   SESSION_RESTART_COUNTDOWN: "/api/session/:id/restart-countdown",
   SESSION_REVEAL: "/api/session/:id/reveal",
   SESSION_END: "/api/session/:id/end",
@@ -854,7 +859,8 @@ export interface SessionAvailabilityAlarm {
 }
 export const DEFAULT_SESSION_AVAILABILITY_MS = 4 * 60 * 60 * 1000;
 export const SESSION_RECOVERY_MS = 7 * 24 * 60 * 60 * 1000;
-export const MAX_SESSION_AVAILABILITY_MS = SESSION_RECOVERY_MS;
+/** The longest a session may stay open, counted from its start or from an extension. */
+export const MAX_SESSION_AVAILABILITY_MS = 90 * 24 * 60 * 60 * 1000;
 
 export interface Session {
   /** Adapter-owned retention durations. Never accepted from participant commands.

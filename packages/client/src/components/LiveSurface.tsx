@@ -43,6 +43,8 @@ interface LiveSurfaceProps {
   qrDataUrl?: string;
   sessionCode?: string;
   participantCount?: number;
+  /** Who sets the pace, for the presenter's own page. */
+  pacingLabel?: string;
   /** True while the presenter has closed joining: the join card says so instead of showing the code and QR. */
   joinClosed?: boolean;
   /** True while this screen is disconnected, so the online count is greyed. */
@@ -70,6 +72,7 @@ export default function LiveSurface({
   qrDataUrl,
   sessionCode,
   participantCount,
+  pacingLabel,
   joinClosed = false,
   offline = false,
   presentationUrl,
@@ -388,6 +391,7 @@ export default function LiveSurface({
             qrDataUrl={qrDataUrl}
             sessionCode={sessionCode || ""}
             participantCount={participantCount}
+            pacingLabel={pacingLabel}
             joinClosed={joinClosed}
             offline={offline}
             presentationUrl={presentationUrl}

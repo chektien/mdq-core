@@ -85,6 +85,33 @@ describe("response visibility HTTP routes", () => {
     return session;
   };
 
+  it("carries the words the presenter read, one response or a full room of them, and refuses a body that is not words", async () => {
+    const session = await start(), quiz = session.deckSnapshot!;
+    const [one, two] = ["synthetic-one", "synthetic-two"].map((id) => session.participants.get(id)!.publicKey);
+    const rewrite = (responseText: string) => Object.assign(session, apply(session, quiz, { type: "answerSubmit", studentId: "synthetic-one", sessionToken: "synthetic-one", payload: { questionIndex: 0, responseText } }, Date.now()).session);
+    rewrite("Swapped in");
+    const late = await post(app, route(session.sessionId, false), { questionIndex: 0, publicKey: one, hidden: false, reviewed: "Thought from synthetic-one" });
+    expect([late.status, late.body.error]).toEqual([400, "This answer changed after you read it. Read it again, then show it."]);
+    // Three hundred full answers are well past Express's own limit for a body.
+    const room = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`seat-${i}`, "x".repeat(1000)]));
+    expect((await post(app, route(session.sessionId), { questionIndex: 0, hidden: false, reviewed: { ...room, [one]: "Thought from synthetic-one", [two]: "Thought from synthetic-two" } })).status).toBe(200);
+    expect(session.shownResponses).toEqual({ 0: [two] });
+    expect((await post(app, route(session.sessionId, false), { questionIndex: 0, publicKey: one, hidden: false, reviewed: "Swapped in" })).status).toBe(200);
+    expect(session.shownResponses).toEqual({ 0: [two, one] });
+    expect((await post(app, route(session.sessionId, false), { questionIndex: 0, publicKey: one, hidden: false, reviewed: 1 })).status).toBe(400);
+    for (const reviewed of ["words", null, []]) expect((await post(app, route(session.sessionId), { questionIndex: 0, hidden: false, reviewed })).status).toBe(400);
+  });
+
+  it("keeps a closed question closed on Back and Next, until Open Again", async () => {
+    const session = await start(), press = (action: string, body = {}) => post(app, `/api/session/${session.sessionId}/${action}`, body);
+    for (const action of ["close", "reveal"]) expect((await press(action)).status).toBe(200);
+    expect((await press("next")).body).toMatchObject({ state: "QUESTION_OPEN", questionIndex: 1 });
+    expect((await press("close")).status).toBe(200);
+    expect((await press("prev")).body.questionIndex).toBe(0);
+    expect((await press("next")).body).toMatchObject({ state: "QUESTION_CLOSED", questionIndex: 1 });
+    expect((await press("reopen", { questionIndex: 1 })).body).toMatchObject({ state: "QUESTION_OPEN", questionIndex: 1 });
+  });
+
   it("shows and hides all current responses live, persists flags, and retains the real total after reveal", async () => {
     const session = await start();
     expect(session.openResponsesHiddenByDefault).toBe(true);

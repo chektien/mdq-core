@@ -15,6 +15,7 @@ import {
   prevQuestion,
   nextQuestion,
   closeQuestion,
+  reopenQuestion,
   restartCountdown,
   revealAnswer,
   endSession,
@@ -62,7 +63,7 @@ import { getPresenterQuestionModeText, getRevealActionLabel } from "../questionM
 import { decidePresenterKey, documentHasOpenDialog, navBlockedReason, pickNavAction, type PresenterNavContext } from "../presenterKeys";
 import { presenterPlace } from "../presenterPlace";
 import { readShowStudentIds, saveShowStudentIds } from "../showStudentIds";
-import { answeredLabel, restartCountdownDetail, closedLabel as closedLabelFor, pluralize, positionLabel as positionLabelFor } from "../instructorText";
+import { answeredLabel, reopenDetail, restartCountdownDetail, closedLabel as closedLabelFor, pacingLabel, pluralize, positionLabel as positionLabelFor } from "../instructorText";
 
 type InstructorPhase = "setup" | "lobby" | "live" | "ended";
 const INSTRUCTOR_RESTORE_KEY = "mdquiz_instructor_session";
@@ -787,6 +788,7 @@ export default function InstructorView({
               </span>
               <span className="instructor-participant-count-label text-zinc-400 text-lg ml-2">participants joined</span>
             </div>
+            <p className="text-zinc-400 text-sm text-center">{pacingLabel((sock.policy?.pacing ?? pacing) === "self-paced")}</p>
 
             {/* Participant list */}
             {((sock.participants?.count ?? 0) > 0 || (sock.participants?.offline?.length ?? 0) > 0) && (
@@ -1136,16 +1138,16 @@ function LiveView({
     if (!displayQuestion) return;
     setModerationNotice(null);
     try {
-      await setResponseHidden(sessionId, displayQuestion.questionIndex, response.publicKey, hidden);
+      await setResponseHidden(sessionId, displayQuestion.questionIndex, response, hidden);
     } catch (e) {
       setModerationNotice(e instanceof Error ? e.message : "That did not work. Please try again.");
     }
   }, [displayQuestion, sessionId]);
-  const setAllHidden = useCallback(async (hidden: boolean) => {
+  const setAllHidden = useCallback(async (hidden: boolean, responses: OpenResponseEntry[]) => {
     if (!displayQuestion) return;
     setModerationNotice(null);
     try {
-      await setAllResponsesHidden(sessionId, displayQuestion.questionIndex, hidden);
+      await setAllResponsesHidden(sessionId, displayQuestion.questionIndex, hidden, responses);
     } catch (e) {
       setModerationNotice(e instanceof Error ? e.message : "That did not work. Please try again.");
     }
@@ -1341,7 +1343,7 @@ function LiveView({
     if (canClose) {
       if (q && q.timeLimitSec !== null && sock.remainingSec !== null && sock.remainingSec > 0 && !sock.reveal && !isReviewing) actions.push({
         label: "Restart Countdown",
-        detail: restartCountdownDetail(q, speedRanking),
+        detail: restartCountdownDetail(speedRanking),
         reason: waitingReason,
         onClick: () => onAction(async () => { const result = await restartCountdown(sessionId); onSpeedInvalidated(); return result; }, "restart countdown"),
         disabled: controlsUnavailable,
@@ -1361,6 +1363,13 @@ function LiveView({
         disabled: controlsUnavailable,
         reason: waitingReason,
         tone: "primary",
+      });
+      if (q && !isReviewing) actions.push({
+        label: "Open Again",
+        detail: reopenDetail(q, speedRanking),
+        onClick: () => onAction(async () => { const result = await reopenQuestion(sessionId, { questionIndex: q.questionIndex, startedAt: q.startedAt }); onSpeedInvalidated(); return result; }, "open again"),
+        disabled: controlsUnavailable,
+        reason: waitingReason,
       });
     }
     if (canShowLeaderboard) {
@@ -1693,6 +1702,7 @@ function LiveView({
             qrDataUrl={accessInfo?.qrCodeDataUrl}
             sessionCode={sessionCode}
             participantCount={participantCount}
+            pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
             presentationUrl={accessInfo?.presentationUrl}
             joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -1797,6 +1807,7 @@ function LiveView({
                 qrDataUrl={accessInfo?.qrCodeDataUrl}
                 sessionCode={sessionCode}
                 participantCount={participantCount}
+                pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
                 presentationUrl={accessInfo?.presentationUrl}
                 joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -1816,6 +1827,7 @@ function LiveView({
                 qrDataUrl={accessInfo?.qrCodeDataUrl}
                 sessionCode={sessionCode}
                 participantCount={participantCount}
+                pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
                 presentationUrl={accessInfo?.presentationUrl}
                 joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -1923,6 +1935,7 @@ function LiveView({
             qrDataUrl={accessInfo?.qrCodeDataUrl}
             sessionCode={sessionCode}
             participantCount={participantCount}
+            pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
             presentationUrl={accessInfo?.presentationUrl}
             joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -2027,6 +2040,7 @@ function LiveView({
             qrDataUrl={accessInfo?.qrCodeDataUrl}
             sessionCode={sessionCode}
             participantCount={participantCount}
+            pacingLabel={pacingLabel(selfPaced)}
             offline={!sock.connected}
             presentationUrl={accessInfo?.presentationUrl}
             joinUrl={accessInfo?.shortUrl || accessInfo?.fullUrl}
@@ -2068,6 +2082,7 @@ function LiveView({
           qrDataUrl={accessInfo.qrCodeDataUrl}
           sessionCode={sessionCode}
           participantCount={sock.participants?.count ?? 0}
+          pacingLabel={pacingLabel(selfPaced)}
           presentationUrl={accessInfo.presentationUrl}
           joinUrl={accessInfo.shortUrl || accessInfo.fullUrl}
           shortUrl={accessInfo.shortUrl}

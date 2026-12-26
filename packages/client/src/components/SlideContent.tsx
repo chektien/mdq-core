@@ -44,6 +44,8 @@ interface SlideContentProps extends SlideContentBodyProps {
   qrDataUrl?: string;
   sessionCode?: string;
   participantCount?: number;
+  /** Who sets the pace, for the presenter's own page. */
+  pacingLabel?: string;
   joinClosed?: boolean;
   offline?: boolean;
   presentationUrl?: string;
@@ -355,6 +357,7 @@ export default function SlideContent({
   qrDataUrl,
   sessionCode,
   participantCount,
+  pacingLabel,
   joinClosed,
   offline,
   presentationUrl,
@@ -381,6 +384,7 @@ export default function SlideContent({
       qrDataUrl={qrDataUrl}
       sessionCode={sessionCode}
       participantCount={participantCount}
+      pacingLabel={pacingLabel}
       joinClosed={joinClosed}
       offline={offline}
       presentationUrl={presentationUrl}

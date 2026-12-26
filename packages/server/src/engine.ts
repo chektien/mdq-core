@@ -83,6 +83,11 @@ export type Command =
   | { type: "rerun"; role: SocketRole; questionIndex: number; archived?: Question }
   /** Identify the opening so delayed close requests cannot close another item. */
   | { type: "close"; questionIndex?: number; startedAt?: number }
+  /**
+   * Open the closed current question to answers again, before its reveal. Answers already given stay as they are. A timed
+   * question gets its full time again, and the session ranks by correctness, as after a restarted countdown.
+   */
+  | { type: "reopen"; role: SocketRole; questionIndex?: number; startedAt?: number }
   | { type: "join"; payload: StudentJoinPayload; socketId: string; newToken: string; newPublicKey?: string }
   /**
    * `sessionToken` is the token the answering connection joined with. When it is given and is no longer
@@ -91,8 +96,8 @@ export type Command =
    */
   | { type: "answerSubmit"; studentId?: string; sessionToken?: string; contentVersion?: number; payload: AnswerSubmitPayload }
   /** Hide or show one open response on the projector. `role` is who is asking; only `control` may. */
-  | { type: "responseVisibility"; role: SocketRole; questionIndex: number; publicKey: string; hidden: boolean }
-  | { type: "responsesVisibility"; role: SocketRole; questionIndex: number; hidden: boolean }
+  | { type: "responseVisibility"; role: SocketRole; questionIndex: number; publicKey: string; hidden: boolean; reviewed?: string }
+  | { type: "responsesVisibility"; role: SocketRole; questionIndex: number; hidden: boolean; reviewed?: Record<string, string> }
   /** A session-only poll override. Public hiding keeps the presenter's private counts. */
   | { type: "liveResults"; role: SocketRole; questionIndex: number; visible: boolean }
   /** Free one participant's seat so the next join with that ID (or name) takes it over. `role` is who is asking; only `control` may. */
@@ -128,8 +133,8 @@ export interface EngineOptions {
   /** Returns true to reject text. Omit for the built-in matcher, or use false to disable filtering. */
   openResponseFilter?: ((text: string) => boolean) | false;
   /**
-   * For a host that may give the running session an item order later: note how a closed question was left when the
-   * presenter goes back before its reveal, so it is still closed once the order exists. Nothing else changes.
+   * Keeps a question closed that the presenter left before its reveal, or whose time ran out meanwhile, when they come
+   * back to it. Without this it opens to answers again. A session with an item order always keeps it closed.
    */
   rememberClosed?: boolean;
 }
@@ -286,6 +291,13 @@ const questionPayload = (session: Session, quiz: Quiz, now: number) => publicQue
  * names and a hidden flag. The projector gets labels only, and only the
  * responses that are not hidden. Phones get none.
  */
+/** Put these responses to one question in the hidden or shown record, or take them out. */
+function markResponses(session: Session, record: "hiddenResponses" | "shownResponses", question: string, keys: string[], include: boolean): void {
+  const others = (session[record]?.[question] ?? []).filter((key) => !keys.includes(key)), all = include ? [...others, ...keys] : others;
+  const next = { ...session[record] };
+  if (all.length) next[question] = all; else delete next[question];
+  session[record] = Object.keys(next).length ? next : undefined;
+}
 export const responsesFor = (responses: OpenResponseEntry[], view: ResponseView): OpenResponseEntry[] => {
   if (view === "control") return responses;
   if (view === "participant") return [];
@@ -554,8 +566,9 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
   // Only a session with a stored item order can return to a question that was left before its reveal.
   assertOrderedPolicy(session, quiz);
   const ordered = quiz.itemOrder !== undefined && !isSelfPaced(session);
+  const keepsClosed = ordered || options.rememberClosed === true && !isSelfPaced(session);
   const leaveClosed = () => {
-    if (!(ordered || options.rememberClosed && !isSelfPaced(session)) || session.state !== "QUESTION_CLOSED") return;
+    if (!keepsClosed || session.state !== "QUESTION_CLOSED") return;
     // A record without a clock still remembers that the question was closed.
     session.questionTiming ??= {};
     const timing = session.questionTiming[String(session.currentQuestionIndex)] ??= { startedAt: now, deadlineAt: null, restarts: [] };
@@ -564,7 +577,7 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
   /** Shows a question again as closed when it was left closed, or its time ran out meanwhile. */
   const arriveClosed = (): boolean => {
     const index = session.currentQuestionIndex, timing = session.questionTiming?.[String(index)];
-    if (!ordered || !timing || isSlideType(getQuestionType(questionAt(session, quiz))) || session.revealedQuestionIndexes?.has(index)
+    if (!keepsClosed || !timing || isSlideType(getQuestionType(questionAt(session, quiz))) || session.revealedQuestionIndexes?.has(index)
       || !(timing.closed || (timing.deadlineAt !== null && now >= timing.deadlineAt))) return false;
     preserveOpening(true);
     session.state = "QUESTION_CLOSED";
@@ -576,10 +589,10 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
     emit(SocketEvents.QUESTION_CLOSE, closePayload(session)); state();
     emit(SocketEvents.RESULTS_DISTRIBUTION, { questionIndex: session.currentQuestionIndex, distribution: getDistribution(session, session.currentQuestionIndex) }, publicResultsHidden(session, now) ? "control" : "staff");
   };
-  if (session.resultScope && ["configurePolicy", "start", "next", "previous", "open", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "liveResults"].includes(command.type)) throw new EngineCommandError("Session has ended.");
+  if (session.resultScope && ["configurePolicy", "start", "next", "previous", "open", "reopen", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "liveResults"].includes(command.type)) throw new EngineCommandError("Session has ended.");
   const availabilityPhase = sessionAvailabilityPhase(session, now);
   if (availabilityPhase === "deleted" && !["expireAvailability", "purgeAvailability", "snapshot", "join", "answerSubmit", "disconnect"].includes(command.type)) throw new EngineCommandError("Session data has been deleted.");
-  if (availabilityPhase === "expired" && ["configurePolicy", "start", "next", "previous", "open", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "releaseSeat", "liveResults"].includes(command.type)) throw new EngineCommandError("Availability ended. Extend & reopen or deliberately End to show results.");
+  if (availabilityPhase === "expired" && ["configurePolicy", "start", "next", "previous", "open", "reopen", "restartCountdown", "rerun", "close", "reveal", "leaderboardShow", "leaderboardHide", "releaseSeat", "liveResults"].includes(command.type)) throw new EngineCommandError("Availability ended. Extend & reopen or deliberately End to show results.");
   switch (command.type) {
     case "configureAvailability": {
       if (command.role !== "control") throw new EngineCommandError("Only the presenter can change availability.");
@@ -720,6 +733,28 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       preserveOpening();
       // Earlier answers were timed against another opening, so speed can no longer be compared fairly.
       session.questionTiming![String(index)].timingFairnessInvalidated = true;
+      openContext(); state(); emitCount();
+      break;
+    }
+    case "reopen": {
+      if (command.role !== "control") throw new EngineCommandError("Only the presenter can open a question again.");
+      const index = session.currentQuestionIndex, q = questionAt(session, quiz);
+      if ((command.questionIndex !== undefined && command.questionIndex !== index)
+        || (command.startedAt !== undefined && command.startedAt !== session.questionStartedAt)) {
+        throw new EngineCommandError("The question has changed. Refresh its state before opening it again.");
+      }
+      if (isSelfPaced(session) || session.state !== "QUESTION_CLOSED" || !q || isSlideType(getQuestionType(q)) || session.revealedQuestionIndexes?.has(index)) {
+        throw new EngineCommandError("Only a closed question that has not been revealed can be opened again.");
+      }
+      const timing = timingFor(session, quiz) ?? { startedAt: now, deadlineAt: null, restarts: [] };
+      timing.restarts.push({ restartedAt: now, previousStartedAt: timing.startedAt, previousDeadlineAt: timing.deadlineAt });
+      timing.startedAt = now;
+      timing.deadlineAt = q.timeLimitSec !== null && Number.isFinite(q.timeLimitSec) && q.timeLimitSec > 0 ? now + q.timeLimitSec * 1000 : null;
+      timing.timingFairnessInvalidated = true;
+      session.questionTiming ??= {};
+      session.questionTiming[String(index)] = timing;
+      session.state = "QUESTION_OPEN";
+      preserveOpening();
       openContext(); state(); emitCount();
       break;
     }
@@ -915,6 +950,13 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
         const replacement = { ...existing, ...submission };
         if (contentVersion === undefined) delete replacement.contentVersion;
         session.submissions[existingIndex] = replacement;
+        // The presenter chose to show the text as it was. Other words need a choice of their own.
+        const at = String(payload.questionIndex);
+        if (seat && existing.responseText !== submission.responseText && session.shownResponses?.[at]?.includes(seat.publicKey)) {
+          markResponses(session, "shownResponses", at, [seat.publicKey], false);
+          // Where responses show unless hidden, only one the presenter had hidden and then shown is recorded as shown.
+          if (session.openResponsesHiddenByDefault !== true) markResponses(session, "hiddenResponses", at, [seat.publicKey], true);
+        }
       }
       else session.submissions.push(submission);
       emit(SocketEvents.ANSWER_ACCEPTED, { questionIndex: payload.questionIndex,
@@ -945,15 +987,17 @@ export function apply(input: Session, quiz: Quiz, command: Command, now: number,
       const responses = getOpenResponses(session, questionIndex);
       if (command.type === "responsesVisibility" && questionIndex !== session.currentQuestionIndex) throw new EngineCommandError("Only the current item's responses can be changed together.");
       if (command.type === "responseVisibility" && !responses.some((r) => r.publicKey === command.publicKey)) throw new EngineCommandError("That response was not found.");
-      const affected = new Set(command.type === "responseVisibility" ? [command.publicKey] : responses.map((r) => r.publicKey));
-      const map = session.openResponsesHiddenByDefault === true ? "shownResponses" : "hiddenResponses";
-      const key = String(questionIndex);
-      const others = (session[map]?.[key] ?? []).filter((k) => !affected.has(k));
-      const include = map === "shownResponses" ? !hidden : hidden;
-      const keys = include ? [...others, ...affected] : others;
-      const next = { ...session[map] };
-      if (keys.length) next[key] = keys; else delete next[key];
-      session[map] = Object.keys(next).length ? next : undefined;
+      // Only words the presenter read are shown. A page from before this sends no words and shows what is there.
+      const unread = (r: OpenResponseEntry) => !hidden && command.reviewed !== undefined
+        && (command.type === "responseVisibility" ? command.reviewed : command.reviewed[r.publicKey]) !== r.responseText;
+      const chosen = command.type === "responseVisibility" ? responses.filter((r) => r.publicKey === command.publicKey) : responses;
+      if (command.type === "responseVisibility" && chosen.some(unread)) throw new EngineCommandError("This answer changed after you read it. Read it again, then show it.");
+      const affected = chosen.filter((r) => !unread(r)), key = String(questionIndex), keysOf = (rows: OpenResponseEntry[]) => rows.map((r) => r.publicKey);
+      if (session.openResponsesHiddenByDefault === true) markResponses(session, "shownResponses", key, keysOf(affected), !hidden);
+      else {
+        markResponses(session, "shownResponses", key, keysOf(hidden ? affected : affected.filter((r) => r.hidden)), !hidden);
+        markResponses(session, "hiddenResponses", key, keysOf(affected), hidden);
+      }
       if (questionIndex === session.currentQuestionIndex && ["QUESTION_OPEN", "QUESTION_CLOSED", "REVEAL"].includes(session.state)) {
         emitCount();
         if (session.state === "REVEAL") {
