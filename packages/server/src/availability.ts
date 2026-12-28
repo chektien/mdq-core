@@ -1,4 +1,4 @@
-import { MAX_SESSION_AVAILABILITY_MS, PARTICIPANT_RESULT_RETENTION_MS, SESSION_RECOVERY_MS, type Session, type SessionAvailabilityAlarm, type SessionAvailabilityPayload, type SessionAvailabilityPhase } from "@mdq/shared";
+import { MAX_SESSION_AVAILABILITY_DAYS, MAX_SESSION_AVAILABILITY_MS, PARTICIPANT_RESULT_RETENTION_MS, SESSION_RECOVERY_MS, type Session, type SessionAvailabilityAlarm, type SessionAvailabilityPayload, type SessionAvailabilityPhase } from "@mdq/shared";
 
 /** Trusted adapters can choose retention without changing Core defaults or access limits. */
 function retentionMs(session: Session, key: "recoveryMs" | "resultsMs"): number {
@@ -36,7 +36,7 @@ export function availabilityPayload(session: Session, now: number): SessionAvail
 }
 export function validateAvailabilityDeadline(availableUntil: unknown, now: number): asserts availableUntil is number {
   if (typeof availableUntil !== "number" || !Number.isSafeInteger(availableUntil) || availableUntil <= now || availableUntil > now + MAX_SESSION_AVAILABILITY_MS) {
-    throw new Error("Choose an exact future deadline no more than 90 days from server now.");
+    throw new Error(`Choose an exact future deadline no more than ${MAX_SESSION_AVAILABILITY_DAYS} days from server now.`);
   }
 }
 export function nextAvailabilityAlarm(session: Session, now: number): SessionAvailabilityAlarm | null {

@@ -855,8 +855,10 @@ export interface SessionAvailabilityAlarm {
 }
 export const DEFAULT_SESSION_AVAILABILITY_MS = 4 * 60 * 60 * 1000;
 export const SESSION_RECOVERY_MS = 7 * 24 * 60 * 60 * 1000;
-/** The longest a session may stay open, counted from its start or from an extension. */
-export const MAX_SESSION_AVAILABILITY_MS = 90 * 24 * 60 * 60 * 1000;
+/** The longest a session may stay open, counted from its start or from an extension. Whole days. */
+export const MAX_SESSION_AVAILABILITY_MS = 180 * 24 * 60 * 60 * 1000;
+/** The same limit for the sentences that name it, so that no sentence carries a number of its own. */
+export const MAX_SESSION_AVAILABILITY_DAYS = MAX_SESSION_AVAILABILITY_MS / (24 * 60 * 60 * 1000);
 
 export interface Session {
   /** Adapter-owned retention durations. Never accepted from participant commands.

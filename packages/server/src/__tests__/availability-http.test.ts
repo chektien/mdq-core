@@ -117,7 +117,7 @@ it("native notification/purge alarms resolve rehydrated identity and purge unrec
   }
 });
 
-it("a session open for 90 days sets timers no longer than Node takes, and stays open when an early one fires", async () => {
+it("a session open for the longest time sets timers no longer than Node takes, and stays open when an early one fires", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdq-availability-long-"));
   fs.writeFileSync(path.join(dir, "synthetic.md"), DECK);
   const oldPassword = process.env.INSTRUCTOR_PASSWORD, oldKey = process.env.INSTRUCTOR_KEY;
