@@ -1063,9 +1063,10 @@ MDQ is an independent project and is not affiliated with, endorsed by, or sponso
 
 Availability setup uses server-resolved `availableForMs` durations or an exact
 `availableUntil`, never both. Omit both for the four-hour default. Deadlines must
-be future and at most 90 days from creation. Private management extends with
+be future and at most `MAX_SESSION_AVAILABILITY_DAYS` days from creation, which
+is set once in `packages/shared/src/index.ts`. Private management extends with
 `extendForMs` (resolved at mutation time) or `availableUntil`, retaining the same
 session, participants, answers and clocks. The new deadline must be later than
-the old one and within 90 days from mutation time. Setup is private; the join
+the old one and within the same limit from mutation time. Setup is private; the join
 lobby shows QR/code/link, participant status and Start. Management controls and
 lifecycle dates live in Session options, never on the shared lobby or leaderboard.

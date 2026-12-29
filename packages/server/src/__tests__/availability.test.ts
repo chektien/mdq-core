@@ -1,4 +1,4 @@
-import { DEFAULT_SESSION_AVAILABILITY_MS, MAX_SESSION_AVAILABILITY_MS, PARTICIPANT_RESULT_RETENTION_MS, SESSION_RECOVERY_MS, Session, SocketEvents } from "@mdq/shared";
+import { DEFAULT_SESSION_AVAILABILITY_MS, MAX_SESSION_AVAILABILITY_DAYS, MAX_SESSION_AVAILABILITY_MS, PARTICIPANT_RESULT_RETENTION_MS, SESSION_RECOVERY_MS, Session, SocketEvents } from "@mdq/shared";
 import { apply, audienceReaches, leaderboardRows, participantResultsPayload, participantStudyPayload, publicQuestionPayload } from "../engine";
 import { availabilityPayload, nextAvailabilityAlarm, sessionAvailabilityPhase } from "../availability";
 import { createSession, deserializeSession, serializeSession } from "../session";
@@ -82,7 +82,7 @@ it("authenticated recovery preserves serialized immutable quiz/policy/seats/subm
   }
   expect(() => apply(session, quiz, { type: "configureAvailability", role: "participant", availableUntil: until }, 20_000)).toThrow("presenter");
   expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: 10_000 }, 5_000)).toThrow("later");
-  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: 20_000 + MAX_SESSION_AVAILABILITY_MS + 1 }, 20_000)).toThrow("90 days");
+  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: 20_000 + MAX_SESSION_AVAILABILITY_MS + 1 }, 20_000)).toThrow(`no more than ${MAX_SESSION_AVAILABILITY_DAYS} days from server now`);
   expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: 2 * SESSION_RECOVERY_MS }, 10_000 + SESSION_RECOVERY_MS)).toThrow("deleted");
 });
 it("legacy numeric question clocks and revealed attempts cannot receive a new reward after availability recovery", () => {
@@ -139,7 +139,7 @@ it("duration extension resolves at command time and rejects ambiguous, shorter o
 });
 
 
-it("adapter retention survives restore, keeps expiry private, and leaves the seven-day access ceiling unchanged", () => {
+it("adapter retention survives restore, keeps expiry private, and leaves the longest availability unchanged", () => {
   const day = 86_400_000, retention = 90 * day;
   let session = answer(open(), 5).session;
   session.retention = { recoveryMs: retention, resultsMs: retention };
@@ -148,7 +148,7 @@ it("adapter retention survives restore, keeps expiry private, and leaves the sev
   expect(sessionAvailabilityPhase(session, until + 7 * day)).toBe("expired");
   expect(availabilityPayload(session, until)).toMatchObject({ recoverBefore: until + retention, deleteAt: until + retention });
   expect(participantResultsPayload(session, quiz, "synthetic-seat", until + 30 * day)).toBeNull();
-  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: until + 30 * day + MAX_SESSION_AVAILABILITY_MS + 1 }, until + 30 * day)).toThrow("90 days");
+  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: until + 30 * day + MAX_SESSION_AVAILABILITY_MS + 1 }, until + 30 * day)).toThrow(`no more than ${MAX_SESSION_AVAILABILITY_DAYS} days from server now`);
   const recovered = apply(session, quiz, { type: "configureAvailability", role: "control", extendForMs: day }, until + 30 * day).session;
   expect(recovered.retention).toEqual(session.retention);
   expect(recovered.submissions).toEqual(session.submissions);
@@ -166,4 +166,16 @@ it("invalid adapter retention cannot invent an infinite or negative window", () 
     const session = open(); session.retention = { recoveryMs: value, resultsMs: value };
     expect(nextAvailabilityAlarm(session, 10_000)?.dueAt).toBe(10_000 + SESSION_RECOVERY_MS);
   }
+});
+
+it("a session may stay open for 180 days and no longer, from its start and from an extension", () => {
+  const day = 86_400_000;
+  expect(MAX_SESSION_AVAILABILITY_DAYS).toBe(180);
+  const session = createSession("synthetic", "open"), now = 20_000;
+  session.availability = { schemaVersion: 1, availableUntil: now + 7 * day, generation: 1 };
+  const long = apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: now + 180 * day }, now).session;
+  expect(long.availability?.availableUntil).toBe(now + 180 * day);
+  expect(sessionAvailabilityPhase(long, now + 150 * day)).toBe("active");
+  expect(sessionAvailabilityPhase(long, now + 180 * day)).toBe("expired");
+  expect(() => apply(session, quiz, { type: "configureAvailability", role: "control", availableUntil: now + 180 * day + 1 }, now)).toThrow("180 days");
 });

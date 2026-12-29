@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { MAX_SESSION_AVAILABILITY_MS } from "@mdq/shared";
+import { MAX_SESSION_AVAILABILITY_DAYS, MAX_SESSION_AVAILABILITY_MS } from "@mdq/shared";
 import { availabilityTimezone, formatAvailabilityTime, localAvailabilityInput } from "./SessionAvailabilityInfo";
 
 export const AVAILABILITY_PRESETS = [
@@ -23,7 +23,7 @@ export function deadlineProblem(choice: AvailabilityChoice, now: number, previou
   const until = choiceDeadline(choice, now);
   if (!Number.isSafeInteger(until) || until <= now) return "Choose a time later than now.";
   if (previous !== undefined && until <= previous) return "Choose a time after the current end.";
-  if (until > now + MAX_SESSION_AVAILABILITY_MS) return "Choose a time within the next 90 days.";
+  if (until > now + MAX_SESSION_AVAILABILITY_MS) return `Choose a time within the next ${MAX_SESSION_AVAILABILITY_DAYS} days.`;
   if (choice.kind === "exact" && localAvailabilityInput(until) !== choice.value) return "This local time is unavailable. Choose another time.";
   return null;
 }
@@ -88,6 +88,6 @@ export default function AvailabilityChoiceControl({ choice, onChange, now, previ
     </div>}
     {problem ? <p role="alert">{problem}{choice.kind === "exact" && day === max.slice(0, 10) && ` Latest allowed is ${formatAvailabilityTime(latest)}.`}</p>
       : <p className="availability-preview">{extension ? "Until" : choice.kind === "preset" ? "Expected until" : "Until"} {formatAvailabilityTime(until)}{choice.kind === "exact" && until === latest && ", the latest allowed"}</p>}
-    {!extension && <p className="availability-preview">Up to 90 days. Availability ending closes answers without showing results.</p>}
+    {!extension && <p className="availability-preview">Up to {MAX_SESSION_AVAILABILITY_DAYS} days. Availability ending closes answers without showing results.</p>}
   </fieldset>;
 }

@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 const LIMIT = 2_147_483_647, DAY = 86_400_000;
-const start = 1_800_000_000_000, deleteAt = start + 90 * DAY;
+const start = 1_800_000_000_000, DAYS = 180, deleteAt = start + DAYS * DAY;
 let now = start, reads = 0;
 const bundle = await build({ stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
 import React from 'react';import {createRoot} from 'react-dom/client';
@@ -48,7 +48,7 @@ try {
   assert.ok((await page.evaluate(()=>window.timerQa.delays())).every(delay=>delay>=1&&delay<=2_147_483_647),'all registered delays fit browser limit');
   assert.ok(reads>=1&&reads<=3,'only mount/pageshow reads, no immediate polling storm');
   const initialReads=reads;
-  let remaining=90*DAY, checkpoints=0;
+  let remaining=DAYS*DAY, checkpoints=0;
   while(remaining>0){
     const delay=Math.min(LIMIT,remaining);now+=delay;remaining-=delay;checkpoints++;
     const expectedReads=reads+1;
@@ -59,8 +59,8 @@ try {
     assert.equal(reads,expectedReads,'one refresh per bounded checkpoint');
     if(remaining)await page.waitForFunction(delay=>window.timerQa.active().includes(delay),Math.min(LIMIT,remaining));
   }
-  assert.equal(checkpoints,4);
+  assert.equal(checkpoints,Math.ceil(DAYS*DAY/LIMIT));
   assert.ok((await page.evaluate(()=>window.timerQa.delays())).every(delay=>delay>=1&&delay<=LIMIT));
-  assert.equal(reads,initialReads+4);
-  console.log('PASS 90-day mounted lifecycle: bounded timers, no early deletion or request storm, exact cutoff');
+  assert.equal(reads,initialReads+checkpoints);
+  console.log(`PASS ${DAYS}-day mounted lifecycle: bounded timers, no early deletion or request storm, exact cutoff`);
 } finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}
